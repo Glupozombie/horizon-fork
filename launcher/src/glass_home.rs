@@ -10,30 +10,12 @@ use horizon_theme::glass::{fill, ink, radius};
 const TALL: f32 = 56.;
 
 const MOD_SCAN_BUSY_LABEL: &str = "Reading the mods";
-/// The window width from which Home's head is laid out as the mockup's `xl` (1280 px); under it
-/// Play and the version are narrower and the invite code takes what is left of their row. The
-/// account page and the theme editor also put their two columns side by side from it.
-pub(super) const WIDE: f32 = 1280.;
-/// The window width from which pages put their head and cards side by side (Overview, Mods,
-/// Versions, Settings' About); under it they stack, and Home's tabs drop their icons.
-pub(super) const SIDE_BY_SIDE: f32 = 1200.;
-/// Under this window width the top bar's tabs tighten and Settings' sections go above the page.
-pub(super) const COMPACT: f32 = 1180.;
 
 /// The Version menu's state (Home's picker).
 #[derive(Default)]
 pub(super) struct PickerState {
     /// The menu is open (the old look's; the glass look keeps versions in instance settings).
     pub(super) open: bool,
-}
-
-/// Which of Home's menus is open.
-#[derive(Clone, Copy, PartialEq, Default)]
-pub(super) enum HomeMenu {
-    #[default]
-    None,
-    Play,
-    Folder,
 }
 
 impl Launcher {
@@ -46,65 +28,13 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Div {
         let java = self.selected_instance().and_then(|i| i.java.clone());
-        // The invite code stays on the actions' row at every width (unlike the mockup's
-        // `xl:flex-row`, which moves it under them): on the right, 340 wide from 1280 px; under
-        // that it takes what is left, and the puzzle (the Mods tab below does the same) gives
-        // way to it.
-        let wide = self.window_width >= WIDE;
-        let mods = ui::big_icon("home-mods", "puzzle", &self.theme)
-            .tooltip(ui::tip(tr("Mods in this instance")))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.home_tab = home_tabs::HomeTab::Mods;
-                cx.notify();
-            }));
-        // Instance settings: the sheet down the right side.
-        let settings = |this: &mut Self, cx: &mut Context<Self>| {
-            let instance = this.selected_instance().cloned()?;
-            // Memory is set only for Java instances.
-            let tip = match instance.java {
-                Some(_) => "Edit this instance: its name, version, memory and more",
-                None => "Edit this instance: its name, icon, version and more",
-            };
-            Some(
-                ui::big_icon("home-settings", "pencil-edit-02", &this.theme)
-                    .tooltip(ui::tip(tr(tip)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::General);
-                        cx.notify();
-                    })),
-            )
-        };
-        let actions = if wide {
-            div()
-                .mt(px(32.))
-                .flex()
-                // One line, unlike the mockup's `flex-wrap`: at 1280 px the folder's ⋯ would wrap the
-                // row away from under the pointer, which hides it again.
-                .items_center()
-                .gap(px(10.))
-                .child(self.play_group(tag, prepared || java.is_some(), cx))
-                .children(Some(mods))
-                .children(self.folder_group(java.is_none(), cx))
-                .children(settings(self, cx))
-                .child(div().flex_1().min_w(px(22.)))
-                .child(self.glass_join_friend(tag, true, cx))
-        } else {
-            div()
-                .mt(px(32.))
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(self.play_group(tag, prepared || java.is_some(), cx))
-                        .children(self.folder_group(java.is_none(), cx))
-                        .children(settings(self, cx)),
-                )
-                .child(self.glass_join_friend(tag, false, cx))
-        };
+        // The clean look: Play and its menu, nothing else. The folder and instance settings are
+        // in the menu; friends join through the Servers page.
+        let actions = div()
+            .mt(px(32.))
+            .flex()
+            .items_center()
+            .child(self.play_group(tag, prepared || java.is_some(), cx));
         div()
             .flex()
             .flex_col()
@@ -114,11 +44,6 @@ impl Launcher {
                 ElementId::named_usize("home-title", self.switches),
                 1,
                 self.home_title(cx),
-            ))
-            .child(motion::enter(
-                ElementId::named_usize("home-status", self.switches),
-                2,
-                self.played_text(cx),
             ))
             .child(motion::enter(
                 ElementId::named_usize("home-actions", self.switches),
@@ -133,112 +58,12 @@ impl Launcher {
             )
     }
 
-    /// The edition switch over the rail, in the top bar where Horizon's mark was: Horizon's mark
-    /// and the grass block on a segmented control whose lit pill slides to the selected
-    /// instance's edition. An instance's edition is chosen when it is made, so the other side
-    /// goes to an instance of that edition ([`Self::switch_edition`]).
-    pub(super) fn edition_switch(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
-        const ID: &str = "edition-switch";
-        let java = self.selected_instance().is_some_and(|i| i.java.is_some());
-        let horizon = self.horizon_mark(20.);
-        let grass = match self.grass_mark(20.) {
-            Some(image) => gpui::img(image)
-                .flex_none()
-                .size(px(20.))
-                .rounded(px(5.))
-                .into_any_element(),
-            None => div().into_any_element(),
-        };
-        let origin = ui::PillOrigin::default();
-        let mut seg = div()
-            .id(ID)
-            .relative()
-            .flex()
-            .flex_none()
-            .gap(px(2.))
-            .p(px(3.))
-            .rounded(px(radius::LARGE))
-            .bg(white(0.04))
-            .border_1()
-            .border_color(white(ui::edge::REST))
-            .child(ui::pill_origin(&origin));
-        for (i, (label, mark)) in [
-            ("Horizon: your Horizon instances", horizon),
-            ("Java Edition: your Java instances", grass),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let on = (i == 1) == java;
-            let d = div()
-                .id(SharedString::from(format!("{ID}-{i}")))
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(30.))
-                .rounded(px(radius::CONTROL - 1.))
-                .child(
-                    div()
-                        .relative()
-                        .opacity(if on { 1. } else { 0.5 })
-                        .child(mark),
-                )
-                .child(ui::pill_probe(ID, i, origin.clone()))
-                .tooltip(ui::tip(tr(label)));
-            let d = if on {
-                d
-            } else {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(white(fill::ROW_HOVER)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.switch_edition(i == 1, cx);
-                        this.go(Page::Play);
-                        cx.notify();
-                    }))
-            };
-            seg = seg.child(crate::keyboard(d, &self.theme));
-        }
-        let pill = ui::sliding_pill(ID, usize::from(java), || {
-            div()
-                .absolute()
-                .top(px(3.))
-                .bottom(px(3.))
-                .rounded(px(radius::CONTROL - 1.))
-                .border_1()
-                .border_color(ui::color(ui::look().accent).opacity(0.6))
-                .bg(ui::color(ui::look().accent).opacity(0.2))
-        });
-        // The pill first, so the marks are drawn over it.
-        seg.children(pill)
-    }
-
-    /// An edition tab's click: the instance of that edition (`java`) played last, or, with none,
-    /// the New instance dialog on Vanilla or Horizon.
-    pub(super) fn switch_edition(&mut self, java: bool, cx: &mut Context<Self>) {
-        let pick = edition_pick(&self.instances.list, java).cloned();
-        match pick {
-            Some(instance) => self.select_instance(&instance),
-            None => {
-                self.open_instance_dialog(None);
-                let kind = if java {
-                    new_instance::NewKind::Vanilla
-                } else {
-                    new_instance::NewKind::Horizon
-                };
-                self.pick_kind(kind, cx);
-            }
-        }
-    }
-
-    /// The instance's icon and its name in Bricolage, 64 px at this width
-    /// (`clamp(2.75rem, 5vw, 4rem)`). Clickable to open the edit dialog (fixes #8689).
+    /// The instance's icon and its name in Bricolage: together the instance switcher. A click
+    /// opens the menu of the player's instances, with New instance at its foot.
     fn home_title(&mut self, cx: &mut Context<Self>) -> Div {
         let Some(instance) = self.selected_instance().cloned() else {
             return div();
         };
-        let edit = instance.clone();
         let cut = ui::cut(
             cx,
             &self.rooms,
@@ -248,25 +73,25 @@ impl Launcher {
             44.,
             FontWeight::SEMIBOLD,
         );
-        let version = self.version_chip(cx);
         let whats_new = self.whats_new_link(cx);
-        div()
-            .mt(px(16.))
+        let open = self.instance_menu;
+        let switcher = div()
+            .id("home-switcher")
             .flex()
             .items_center()
             .gap(px(16.))
             .min_w_0()
-            .child(
-                div()
-                    .id("home-instance-icon")
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_instance_sheet(edit.clone(), glass_sheet::SheetTab::General);
-                        cx.notify();
-                    }))
-                    .child(self.glass_instance_icon(&instance, 56.)),
-            )
+            .pr(px(12.))
+            .rounded(px(radius::LARGE))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if this.closed_by_this_press(event) {
+                    return;
+                }
+                this.instance_menu = !this.instance_menu;
+                cx.notify();
+            }))
+            .child(self.glass_instance_icon(&instance, 56.))
             .child(
                 div()
                     .id("home-title")
@@ -283,6 +108,28 @@ impl Launcher {
                     .child(ui::room(&self.rooms, "home-title".into()))
                     .child(instance.name),
             )
+            .child(
+                ui::icon("arrow-down-01", 22., white(ink::QUIET)).with_transformation(
+                    gpui::Transformation::rotate(gpui::radians(if open {
+                        std::f32::consts::PI
+                    } else {
+                        0.
+                    })),
+                ),
+            );
+        div()
+            .mt(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .min_w_0()
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .child(switcher)
+                    .children(self.instance_menu_popover(cx)),
+            )
             .child(div().flex_1())
             .child(
                 div()
@@ -290,99 +137,138 @@ impl Launcher {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .children(version)
                     .children(whats_new),
             )
     }
 
-    /// "You've played for 41 h 06 min! Last played today.", or how long it has run now; then
-    /// the players counts the launcher knows (not in the mockup).
-    fn played_text(&self, cx: &mut Context<Self>) -> Div {
-        let running_since = match self.selected_game_state() {
-            SelectedGameState::SelectedRunning { since } => Some(since),
-            _ => None,
-        };
-        let line = match (running_since, self.selected_instance()) {
-            (Some(since), _) => trf(
-                "Playing for {time} now. Have fun!",
-                &[("time", &instances::play_time(since.elapsed()))],
-            ),
-            (None, Some(i)) => match i.last_played {
-                Some(when) => trf(
-                    "You've played for {time}! Last played {when}.",
-                    &[
-                        ("time", &played_for(i.played)),
-                        ("when", &last_played(when)),
-                    ],
-                ),
-                // Signed out, the button says "Sign in to play": the line says the same.
-                None if self.owner == Some(false)
-                    && !horizon_launcher::developer_offline::selected() =>
-                {
-                    tr("You haven't played this one yet. Sign in to start.").into()
-                }
-                None => tr("You haven't played this one yet. Press Play to start.").into(),
-            },
-            (None, None) => String::new(),
-        };
-        let link = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .cursor_pointer()
-                .hover(|s| s.text_color(white(ink::FULL)))
-                .child(label)
-        };
-        let playing = self.playing.map(|count| {
-            let label = format!(
-                "· {}",
-                trf("{count} playing now", &[("count", &thousands(count))])
-            );
-            let url = telemetry::stats_url(&self.links.website);
-            link("playing-now", label).on_click(move |_: &ClickEvent, _, cx| {
-                if let Some(url) = &url {
-                    cx.open_url(url);
-                }
-            })
-        });
-        let official = self.official_players.map(|count| {
-            link(
-                "official-players",
-                format!(
-                    "· {}",
-                    trf(
-                        "{count} on the official SMP",
-                        &[("count", &thousands(count))]
+    /// The instance switcher's menu: every Horizon instance, the chosen one ticked, then New
+    /// instance.
+    fn instance_menu_popover(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.instance_menu_at(64., false, cx)
+    }
+
+    /// The instance menu, `top` px under its button, from its left edge or (`right`) its right.
+    pub(super) fn instance_menu_at(
+        &mut self,
+        top: f32,
+        right: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !self.instance_menu {
+            return None;
+        }
+        let t = self.theme;
+        let soft = self.look.accent_soft;
+        let now = self.selected_instance().map(|i| i.id.clone());
+        let mut menu = ui::popover(300.)
+            .id("instance-menu")
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.instance_menu = false;
+                this.menu_closed_at = Some(event.position);
+                cx.notify();
+            }));
+        let list: Vec<_> = self
+            .instances
+            .list
+            .iter()
+            .filter(|i| {
+                i.java.is_none()
+                    && matches!(
+                        i.kind,
+                        horizon_launcher::instances::Kind::Default
+                            | horizon_launcher::instances::Kind::Own
                     )
-                ),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.go(Page::Servers);
+            })
+            .cloned()
+            .collect();
+        for i in list {
+            let chosen = now.as_deref() == Some(i.id.as_str());
+            let id = SharedString::from(format!("instance-pick-{}", i.id));
+            let icon = self.glass_instance_icon(&i, 30.);
+            let picked = i.clone();
+            menu = menu.child(crate::keyboard(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(48.))
+                    .px(px(10.))
+                    .rounded(px(radius::CONTROL))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(white(0.07)))
+                    .child(icon)
+                    .child(
+                        ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(i.name.clone()),
+                    )
+                    .when(chosen, |d| {
+                        d.child(ui::icon("tick-02", 16., ui::color(soft)))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.instance_menu = false;
+                        this.select_instance(&picked);
+                        cx.notify();
+                    })),
+                &t,
+            ));
+        }
+        menu = menu.child(div().mt(px(4.)).child(
+            ui::menu_row("instance-new", "plus-sign", tr("New instance"), false, &t).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.instance_menu = false;
+                    this.open_instance_dialog(None);
+                    cx.notify();
+                }),
+            ),
+        ));
+        let at = div().absolute().top(px(top));
+        let at = if right { at.right_0() } else { at.left_0() };
+        Some(deferred(at.child(menu)))
+    }
+
+    /// Browse's instance picker: where installs go, the same menu as Home's title.
+    pub(super) fn browse_instance_picker(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let instance = self.selected_instance().cloned()?;
+        let open = self.instance_menu;
+        let button = div()
+            .id("browse-instance")
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(36.))
+            .pl(px(6.))
+            .pr(px(12.))
+            .rounded(px(radius::CONTROL))
+            .cursor_pointer()
+            .when(open, |d| d.bg(white(fill::ROW_HOVER)))
+            .hover(|s| s.bg(white(fill::ROW_HOVER)))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if this.closed_by_this_press(event) {
+                    return;
+                }
+                this.instance_menu = !this.instance_menu;
                 cx.notify();
             }))
-        });
-        // A local unsigned developer base is said as such, with its trust warning.
-        let developer = self
-            .selected_instance()
-            .and_then(|i| self.version_of(i))
-            .and_then(|tag| {
-                horizon_launcher::developer_install::instance_status(tag, backend::is_prepared(tag))
-            });
-        // A soft dark scrim keeps the line readable over the brightest sky (a low sun, snow).
-        ui::text(15., FontWeight::NORMAL, ink::STRONG)
-            .mt(px(10.))
-            .ml(px(-10.))
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(px(radius::CONTROL))
-            .bg(gpui::black().opacity(0.28))
-            .self_start()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .child(line)
-            .children(playing)
-            .children(official)
-            .children(developer.map(|status| div().w_full().text_color(ui::warn()).child(status)))
+            .child(self.glass_instance_icon(&instance, 24.))
+            .child(
+                ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                    .max_w(px(220.))
+                    .truncate()
+                    .child(instance.name.clone()),
+            )
+            .child(ui::icon("arrow-down-01", 16., white(ink::QUIET)));
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(button)
+                .children(self.instance_menu_at(44., true, cx)),
+        )
     }
 
     /// Play and its ⋯ menu (`PlayGroup`): Stop while the game runs, Update when the launcher's
@@ -516,7 +402,6 @@ impl Launcher {
                 )),
                 _ => None,
             };
-        let open = self.home_menu == HomeMenu::Play;
         // What is drawn on the accent takes its own ink (white on the default violet), in the
         // light look too, where `white` is the page's dark ink; Stop and the other-instance
         // status pill sit on a quiet fill.
@@ -526,29 +411,28 @@ impl Launcher {
         } else {
             on_accent
         };
-        let more = div()
-            .id("play-more")
-            .occlude()
-            .absolute()
-            .right(px(8.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(40.))
-            .rounded(px(radius::CONTROL))
-            .cursor_pointer()
-            .when(open, |d| d.bg(gpui::black().opacity(0.2)))
-            .when(!open, |d| {
-                d.child(ui::back_tint(radius::CONTROL, gpui::black().opacity(0.2)))
-            })
-            .child(ui::icon("more-horizontal", 20., glyph).relative())
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+        // The instance's menu: its own square beside Play, flat like it.
+        let side = |id: &'static str| {
+            div()
+                .id(id)
+                .occlude()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(TALL + 8.))
+                .rounded(px(radius::LARGE))
+                .cursor_pointer()
+                // Only a highlight under the pointer: no button at rest.
+                .hover(|s| s.bg(white(fill::ROW_HOVER)))
+        };
+        // ⋯ opens the instance's settings: its name, icon, version, folder and the rest.
+        let more = side("play-more")
+            .child(ui::icon("more-horizontal", 20., white(ink::FULL)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                if !this.closed_by_this_press(event) {
-                    this.home_menu = match this.home_menu {
-                        HomeMenu::Play => HomeMenu::None,
-                        _ => HomeMenu::Play,
-                    };
+                if let Some(i) = this.selected_instance().cloned() {
+                    this.open_instance_sheet(i, glass_sheet::SheetTab::General);
                 }
                 cx.notify();
             }));
@@ -559,19 +443,8 @@ impl Launcher {
             && self.pre_launch_stoppable();
         let stop_other = other_is_running && other_without_home && busy.is_none();
         let more = if building || stop_pre_launch || stop_other {
-            div()
-                .id("play-cancel")
-                .occlude()
-                .absolute()
-                .right(px(8.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(40.))
-                .rounded(px(radius::CONTROL))
-                .cursor_pointer()
-                .hover(|s| s.bg(gpui::black().opacity(0.2)))
-                .child(ui::icon("stop", 18., glyph))
+            side("play-cancel")
+                .child(ui::icon("stop", 18., white(ink::FULL)))
                 .tooltip(ui::tip(if building {
                     tr("Stop the build")
                 } else {
@@ -601,14 +474,9 @@ impl Launcher {
             .flex_none()
             // At least the mockup's width, wider when the label needs it ("Prepare & play",
             // "Sign in to play", a long translation).
-            .min_w(px(if self.window_width >= WIDE {
-                200.
-            } else {
-                160.
-            }))
-            .h(px(TALL))
+            .min_w(px(340.))
+            .h(px(TALL + 8.))
             .overflow_hidden()
-            .border_1()
             .rounded(px(radius::LARGE));
         let body = |label: SharedString, icon: &'static str| {
             div()
@@ -618,8 +486,7 @@ impl Launcher {
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
-                .pl(px(20.))
-                .pr(px(52.))
+                .px(px(24.))
                 .whitespace_nowrap()
                 .font_family(horizon_theme::glass::FONT)
                 .text_size(px(18.))
@@ -636,7 +503,6 @@ impl Launcher {
         let group = match busy {
             Some((label, progress)) => base
                 .bg(accent.opacity(0.35))
-                .border_color(accent.opacity(0.5))
                 .child(
                     div()
                         .absolute()
@@ -652,8 +518,7 @@ impl Launcher {
                         .flex()
                         .flex_1()
                         .justify_center()
-                        .pl(px(16.))
-                        .pr(px(48.))
+                        .px(px(16.))
                         .whitespace_nowrap()
                         .text_color(on_accent)
                         .font_family(horizon_theme::glass::FONT)
@@ -661,54 +526,45 @@ impl Launcher {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(play_busy_caption(&label, progress)),
                 ),
-            None if is_selected_running => base
-                .bg(white(0.14))
-                .border_color(white(ui::edge::HOVER))
-                .child(
-                    body(tr("Stop").into(), "stop")
-                        .id("play")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            if let Some(client) = &this.client {
-                                client.kill();
-                            }
-                            cx.notify();
-                        })),
-                ),
+            None if is_selected_running => base.bg(white(0.14)).child(
+                body(tr("Stop").into(), "stop")
+                    .id("play")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if let Some(client) = &this.client {
+                            client.kill();
+                        }
+                        cx.notify();
+                    })),
+            ),
             None if other_game.is_some() => {
                 let (phase, label, _) = other_game.unwrap();
                 let dot_tone = match phase {
                     frame::RowPhase::Running => ui::Tone::Live,
                     frame::RowPhase::Starting => ui::Tone::Busy,
                 };
-                base.max_w(px(if self.window_width >= WIDE {
-                    280.
-                } else {
-                    260.
-                }))
-                .bg(white(0.14))
-                .border_color(white(ui::edge::HOVER))
-                .text_color(white(ink::FULL))
-                .child(
-                    div()
-                        .id("play")
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(10.))
-                        .pl(px(18.))
-                        .pr(px(52.))
-                        .font_family(horizon_theme::glass::FONT)
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_default()
-                        .tooltip(ui::tip(label.clone()))
-                        .child(ui::dot(dot_tone))
-                        .child(div().min_w_0().truncate().child(label)),
-                )
+                base.max_w(px(280.))
+                    .bg(white(0.14))
+                    .text_color(white(ink::FULL))
+                    .child(
+                        div()
+                            .id("play")
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(10.))
+                            .px(px(18.))
+                            .font_family(horizon_theme::glass::FONT)
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_default()
+                            .tooltip(ui::tip(label.clone()))
+                            .child(ui::dot(dot_tone))
+                            .child(div().min_w_0().truncate().child(label)),
+                    )
             }
             None => {
                 let owner = if horizon_launcher::developer_offline::selected() {
@@ -791,180 +647,30 @@ impl Launcher {
                     }
                     (None, PlayPress::Nothing) => main.opacity(0.5).cursor_default(),
                 };
-                // The gradient's far end leans away from the label's ink (deeper under white
-                // ink, lighter under dark ink), so the label and the menu dots on that end
-                // keep their contrast across the whole button.
-                let (accent_hex, ink) = (self.look.accent, self.look.on_accent);
-                let far = if horizon_theme::contrast(ink, 0x000000)
-                    > horizon_theme::contrast(ink, 0xffffff)
-                {
-                    horizon_theme::glass::mix_oklab(accent_hex, 0x000000, 0.75)
-                } else {
-                    ui::accent2()
-                };
-                base.bg(ui::grad(135., accent, ui::color(far)))
-                    .border_color(white(0.16))
-                    .shadow(ui::glows(vec![
-                        // The site's primary: a light line along the top edge, a glow under it.
-                        gpui::BoxShadow {
-                            color: white(0.22),
-                            offset: gpui::point(px(0.), px(1.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(0.),
-                            inset: true,
-                        },
-                        gpui::BoxShadow {
-                            color: accent.opacity(0.7),
-                            offset: gpui::point(px(0.), px(6.)),
-                            blur_radius: px(22.),
-                            spread_radius: px(-8.),
-                            inset: false,
-                        },
-                    ]))
-                    .text_color(on_accent)
-                    .child(main)
-                    .child(ui::sheen(&SharedString::from("play")))
+                // The clean look: one flat accent fill.
+                base.bg(accent).text_color(on_accent).child(main)
             }
         };
         // Ready to play: the accent's glow comes up under the pointer, a press dims it.
         let primary = !any_game_active && busy_none;
-        let soft = ui::color(self.look.accent_soft);
         let group = group
             .id("play-group")
             .group("play-glyph")
             .when(primary, |d| {
-                d.hover(move |s| {
-                    s.border_color(white(0.34)).shadow(ui::glows(vec![
-                        gpui::BoxShadow {
-                            color: white(0.28),
-                            offset: gpui::point(px(0.), px(1.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(0.),
-                            inset: true,
-                        },
-                        gpui::BoxShadow {
-                            color: accent.opacity(0.95),
-                            offset: gpui::point(px(0.), px(12.)),
-                            blur_radius: px(34.),
-                            spread_radius: px(-8.),
-                            inset: false,
-                        },
-                        gpui::BoxShadow {
-                            color: soft.opacity(0.5),
-                            offset: gpui::point(px(0.), px(0.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(1.),
-                            inset: false,
-                        },
-                    ]))
-                })
-                .active(|s| s.opacity(0.92).shadow(Vec::new()))
+                d.hover(|s| s.opacity(0.9)).active(|s| s.opacity(0.82))
             });
         let (group, more) = if passive_other {
             (group, keyboard(more, &t))
         } else {
             (keyboard(group, &t), more)
         };
-        let mut wrap = div().relative().child(group.child(more));
-        if open {
-            let locked = any_game_active || !busy_none;
-            let mut items: Vec<(&'static str, SharedString, String, bool, PlayItem)> = Vec::new();
-            if !tag.is_empty() {
-                let version = backend::game_version(tag);
-                items.push((
-                    "play-prepare",
-                    tr(if backend::is_prepared(tag) {
-                        "Prepare again"
-                    } else {
-                        "Prepare"
-                    })
-                    .into(),
-                    trf(
-                        "Read {version}'s files from your own copy",
-                        &[("version", &version)],
-                    ),
-                    locked,
-                    PlayItem::Prepare,
-                ));
-            }
-            if update.is_some() {
-                items.push((
-                    "play-skip",
-                    tr("Play without updating").into(),
-                    trf(
-                        "Stay on {version}",
-                        &[("version", &self.version_label(tag))],
-                    ),
-                    locked || !ready,
-                    PlayItem::Play,
-                ));
-            }
-            let id = self
-                .selected_instance()
-                .map(|i| (i.id.clone(), i.name.clone()));
-            if let Some((id, _)) = &id {
-                let has = self.has_shortcut(id);
-                items.push((
-                    "play-shortcut",
-                    tr(if has {
-                        "Remove the desktop shortcut"
-                    } else {
-                        "Create a desktop shortcut"
-                    })
-                    .into(),
-                    tr("Starts this instance in one click").into(),
-                    false,
-                    PlayItem::Shortcut,
-                ));
-                items.push((
-                    "play-command",
-                    tr("Copy the launch command").into(),
-                    launch_command(id),
-                    false,
-                    PlayItem::Command,
-                ));
-            }
-            let mut menu = ui::popover(290.)
-                .id("play-menu")
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.home_menu = HomeMenu::None;
-                    this.menu_closed_at = Some(event.position);
-                    cx.notify();
-                }));
-            for (key, label, note, locked, what) in items {
-                let id = id.clone();
-                let item = ui::menu_item(key, label, note, locked, &t);
-                menu = menu.child(if locked {
-                    item
-                } else {
-                    item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.home_menu = HomeMenu::None;
-                        match what {
-                            PlayItem::Prepare => this.prepare(backend::MinecraftFrom::Install),
-                            PlayItem::Play => this.play(),
-                            PlayItem::Shortcut => {
-                                if let Some((id, name)) = id.clone() {
-                                    this.toggle_shortcut(id, name);
-                                }
-                            }
-                            PlayItem::Command => {
-                                if let Some((id, _)) = &id {
-                                    copy_to_clipboard(
-                                        cx,
-                                        gpui::ClipboardItem::new_string(launch_command(id)),
-                                    );
-                                }
-                            }
-                        }
-                        cx.notify();
-                    }))
-                });
-            }
-            wrap = wrap.child(
-                deferred(div().absolute().top(px(TALL + 8.)).left_0().child(menu)).with_priority(1),
-            );
-        }
+        let wrap = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(group)
+            .child(more);
         wrap
     }
 
@@ -981,271 +687,6 @@ impl Launcher {
                 }),
             ),
         )
-    }
-
-    /// What the instance plays, at the title's right: "Latest version", "Nov 11 update",
-    /// "26.3 · Fabric 0.17". Its versions are in instance settings, which a click opens on
-    /// Installation.
-    fn version_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let instance = self.selected_instance()?.clone();
-        let label = self.sheet_version(&instance);
-        Some(
-            hero_button("home-version", "package-01", label.into())
-                .tooltip(ui::tip(tr("Change the version in instance settings")))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
-                    cx.notify();
-                })),
-        )
-    }
-
-    /// The folder button and its ⋯ (`FolderGroup`), which shows under the pointer or while its
-    /// menu is open: the instance's folder, its screenshots, and (Horizon) the Minecraft folder.
-    fn folder_group(&self, horizon: bool, cx: &mut Context<Self>) -> Option<Div> {
-        let t = self.theme;
-        let instance = self.selected_instance()?;
-        let home = instance.home.clone();
-        let open = self.home_menu == HomeMenu::Folder;
-        let opener = home.clone();
-        let more = div()
-            .id("folder-more")
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .h(px(40.))
-            .w(px(36.))
-            .mr(px(8.))
-            .rounded(px(radius::CONTROL))
-            .cursor_pointer()
-            .when(open, |d| {
-                d.w(px(36.))
-                    .mr(px(8.))
-                    .opacity(1.)
-                    .bg(white(fill::SELECTED))
-            })
-            .group_hover("folder-group", |s| s.w(px(36.)).mr(px(8.)).opacity(1.))
-            .when(!open, |d| {
-                d.child(ui::back_tint(radius::CONTROL, white(fill::SELECTED)))
-            })
-            .child(ui::icon("more-horizontal", 20., white(ink::STRONG)).relative())
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if !this.closed_by_this_press(event) {
-                    this.home_menu = match this.home_menu {
-                        HomeMenu::Folder => HomeMenu::None,
-                        _ => HomeMenu::Folder,
-                    };
-                }
-                cx.notify();
-            }));
-        let group = div()
-            .id("folder-group")
-            .relative()
-            .flex()
-            .items_center()
-            .h(px(TALL))
-            .rounded(px(radius::LARGE))
-            .bg(white(fill::BUTTON))
-            .border_1()
-            .border_color(white(if open {
-                ui::edge::STRONG
-            } else {
-                ui::edge::REST
-            }))
-            .child(ui::back_edge(radius::LARGE, 0.05, true))
-            .child(
-                div()
-                    .id("home-folder")
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(TALL - 2.))
-                    .cursor_pointer()
-                    .active(|s| s.bg(white(0.1)))
-                    .child(ui::icon("folder-01", 21., white(ink::STRONG)))
-                    .tooltip(ui::tip(tr("Open this instance's folder")))
-                    .on_click(move |_, _, cx| {
-                        let _ = std::fs::create_dir_all(&opener);
-                        crate::glass_toast::open(cx, &opener);
-                    }),
-            )
-            .when(open || self.folder_hovered, |d| d.child(more))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.folder_hovered = *hovered;
-                cx.notify();
-            }));
-        let mut wrap = div().relative().child(keyboard(group, &t));
-        if open {
-            let shots = home.join("screenshots");
-            let count = std::fs::read_dir(&shots).map_or(0, |d| d.count());
-            let mut items = vec![
-                (
-                    "folder-instance",
-                    tr("Open the instance folder"),
-                    short(&home),
-                    Some(home.clone()),
-                ),
-                (
-                    "folder-shots",
-                    tr("Open the screenshots folder"),
-                    if count == 1 {
-                        tr("1 screenshot").into()
-                    } else {
-                        trf("{count} screenshots", &[("count", &count.to_string())])
-                    },
-                    Some(shots),
-                ),
-            ];
-            if horizon {
-                items.push((
-                    "folder-minecraft",
-                    tr("Choose the Minecraft folder"),
-                    self.settings
-                        .minecraft_dir
-                        .as_deref()
-                        .map_or_else(|| tr("Not found").into(), short),
-                    None,
-                ));
-            }
-            let mut menu = ui::popover(290.)
-                .id("folder-menu")
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.home_menu = HomeMenu::None;
-                    this.menu_closed_at = Some(event.position);
-                    cx.notify();
-                }));
-            for (key, label, note, path) in items {
-                menu = menu.child(ui::menu_item(key, label.into(), note, false, &t).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.home_menu = HomeMenu::None;
-                        match &path {
-                            Some(p) => {
-                                let _ = std::fs::create_dir_all(p);
-                                crate::glass_toast::open(cx, p);
-                            }
-                            None => this.choose_folder(cx),
-                        }
-                        cx.notify();
-                    }),
-                ));
-            }
-            let edit = instance.clone();
-            let note = trf("Edit {name}", &[("name", &instance.name)]);
-            menu = menu.child(
-                ui::menu_item(
-                    "folder-edit-instance",
-                    tr("Edit instance").into(),
-                    note,
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.home_menu = HomeMenu::None;
-                    this.open_instance_sheet(edit.clone(), glass_sheet::SheetTab::General);
-                    cx.notify();
-                })),
-            );
-            wrap = wrap.child(
-                deferred(div().absolute().top(px(TALL + 8.)).left_0().child(menu)).with_priority(1),
-            );
-        }
-        Some(wrap)
-    }
-
-    /// The invite code field (`JoinFriend`): 340 wide (`wide`), else what its row leaves, with a
-    /// shorter placeholder; the icon inside on the left, Join inside on the right.
-    fn glass_join_friend(&self, tag: &str, wide: bool, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let focused = self.friend_focused;
-        let join_label = tr("Join");
-        let pr = friend_code_padding_right(join_label);
-        let field = div()
-            .id("friend-code")
-            .track_focus(&self.friend_focus)
-            .flex()
-            .items_center()
-            .size_full()
-            .pl(px(48.))
-            .pr(px(pr))
-            .rounded(px(radius::LARGE))
-            .bg(white(if focused { 0.09 } else { 0.06 }))
-            .border_1()
-            .border_color(if focused {
-                ui::color(ui::look().accent_soft).opacity(0.7)
-            } else {
-                white(ui::edge::REST)
-            })
-            .relative()
-            .child(ui::back_edge(radius::LARGE, 0., true))
-            .font_family(horizon_theme::glass::FONT)
-            .text_size(px(14.))
-            .text_color(white(ink::FULL))
-            .cursor_text()
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .child(line_edit::content(
-                        &self.friend_code,
-                        &t,
-                        focused,
-                        false,
-                        false,
-                        if wide {
-                            "Paste a friend's invite code"
-                        } else {
-                            "Paste an invite code"
-                        },
-                    )),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                window.focus(&this.friend_focus, cx);
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                match line_edit::handle(&mut this.friend_code, ev, cx) {
-                    line_edit::Key::Pass => return,
-                    line_edit::Key::Enter => this.join_friend(),
-                    line_edit::Key::Escape => window.blur(cx),
-                    _ => {}
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }));
-        let field = line_edit::mouse(field, cx, |this| &mut this.friend_code);
-        let valid = horizon_friends::invite::parse(self.friend_code.text()).is_some();
-        let can = valid && (tag.is_empty() || self.can_start(tag));
-        let join = ui::quiet("join-friend", join_label, 40., &t);
-        let join = if can {
-            join.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.join_friend();
-                cx.notify();
-            }))
-        } else {
-            join.opacity(0.4).cursor_default()
-        };
-        let wide_w = 340. + (pr - 84.);
-        div()
-            .relative()
-            .when(wide, |d| d.flex_none().w(px(wide_w)))
-            .when(!wide, |d| d.w(px(wide_w)).max_w_full())
-            .h(px(TALL))
-            .child(field)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(16.))
-                    .top(px((TALL - 19.) / 2.))
-                    .child(ui::icon("user-add-01", 19., white(ink::NOTE))),
-            )
-            .child(div().absolute().right(px(8.)).top(px(8.)).child(join))
     }
 }
 
@@ -1271,17 +712,6 @@ pub(super) fn play_notice(message: String) -> Div {
         )
 }
 
-/// Right padding for the invite code text field. In English ("Join"), the button is ~58 px wide,
-/// so 84 px leaves a clean margin from the button placed at right: 8 px. In locales with longer
-/// labels (French "Rejoindre", German "Beitreten", Ukrainian "Приєднатися"), the button is wider;
-/// expand the field's padding so the button never overlaps the entered text or placeholder (#9507).
-fn friend_code_padding_right(join_label: &str) -> f32 {
-    let btn_width = 28. + (join_label.chars().count() as f32 * 8.5).max(30.);
-    (8. + btn_width + 12.).max(84.)
-}
-
-/// The instance of one edition (`java`) an edition tab goes to: of those the player can select,
-/// the one played last; among never played ones, the first listed.
 /// One of the two buttons at the hero title's right: 40 px glass with an 18 px icon and its
 /// label, the icons in one stroke and ink so the pair reads as one.
 fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Stateful<Div> {
@@ -1322,27 +752,6 @@ fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Sta
     )
 }
 
-fn edition_pick(
-    list: &[horizon_launcher::instances::Instance],
-    java: bool,
-) -> Option<&horizon_launcher::instances::Instance> {
-    use horizon_launcher::instances::Kind;
-    list.iter()
-        .filter(|i| matches!(i.kind, Kind::Default | Kind::Own) && i.java.is_some() == java)
-        .rev()
-        .max_by_key(|i| i.last_played)
-}
-
-/// How long an instance was played, as the mockup writes it: "41 hours", "1 hour", "25 min".
-fn played_for(played: Duration) -> String {
-    match played.as_secs() / 60 {
-        0 => tr("under a minute").into(),
-        m @ 1..=59 => trf("{count} min", &[("count", &m.to_string())]),
-        60..=119 => tr("1 hour").into(),
-        m => trf("{count} hours", &[("count", &(m / 60).to_string())]),
-    }
-}
-
 /// When something was last played, as the mockup writes it: "just now", "25 min ago", "2 hours
 /// ago" within a day, then "yesterday", then the day ("Oct 31").
 pub(super) fn last_played(when: std::time::SystemTime) -> String {
@@ -1366,20 +775,6 @@ fn since(ago: Duration, days: i64, date: &str) -> String {
         _ if days <= 1 => tr("yesterday").into(),
         _ => glass_versions::published(date, ""),
     }
-}
-
-/// What a Play menu row does.
-#[derive(Clone, Copy)]
-enum PlayItem {
-    Prepare,
-    Play,
-    Shortcut,
-    Command,
-}
-
-/// The command that plays instance `id` without the window, as its desktop shortcut runs it.
-fn launch_command(id: &str) -> String {
-    format!("horizon-launcher play --instance {id}")
 }
 
 fn play_busy_caption(label: &str, progress: Option<f32>) -> String {
@@ -1437,55 +832,6 @@ mod tests {
     }
 
     #[test]
-    fn an_edition_tab_goes_to_that_editions_instance_played_last() {
-        use horizon_launcher::instances::{Instance, JavaGame, Kind};
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let at = |secs: u64| Some(UNIX_EPOCH + Duration::from_secs(secs));
-        let one = |id: &str, kind: Kind, java: bool, last: Option<SystemTime>| Instance {
-            id: id.into(),
-            name: id.into(),
-            kind,
-            work: Default::default(),
-            home: Default::default(),
-            icon: None,
-            group: None,
-            version: None,
-            channel: Default::default(),
-            played: Duration::ZERO,
-            last_played: last,
-            launch: Default::default(),
-            java: java.then(JavaGame::default),
-            native_profile: Default::default(),
-        };
-        let list = [
-            one("horizon", Kind::Default, false, at(50)),
-            one("vanilla-old", Kind::Own, true, at(10)),
-            one("vanilla-new", Kind::Own, true, at(20)),
-            one("port:pack", Kind::Port, true, at(99)),
-            one("mine", Kind::Own, false, None),
-        ];
-        let id = |java| edition_pick(&list, java).map(|i| i.id.as_str());
-        // A modpack isn't selected from Home, however recent.
-        assert_eq!(id(true), Some("vanilla-new"));
-        assert_eq!(id(false), Some("horizon"));
-        // Never played: the first listed; none of an edition: none (New instance opens).
-        let fresh = [
-            one("a", Kind::Own, true, None),
-            one("b", Kind::Own, true, None),
-        ];
-        assert_eq!(edition_pick(&fresh, true).map(|i| i.id.as_str()), Some("a"));
-        assert!(edition_pick(&fresh, false).is_none());
-    }
-
-    #[test]
-    fn played_time_reads_as_the_mockup_writes_it() {
-        let h = |s: u64| played_for(Duration::from_secs(s));
-        assert_eq!(h(148_000), "41 hours");
-        assert_eq!(h(5_400), "1 hour");
-        assert_eq!(h(1_500), "25 min");
-    }
-
-    #[test]
     fn last_played_counts_hours_within_a_day_then_days() {
         let m = |min: u64| Duration::from_secs(min * 60);
         assert_eq!(since(m(0), 0, "2026-11-03"), "just now");
@@ -1495,30 +841,5 @@ mod tests {
         assert_eq!(since(m(20 * 60), 1, "2026-11-02"), "20 hours ago");
         assert_eq!(since(m(30 * 60), 1, "2026-11-02"), "yesterday");
         assert_eq!(since(m(3 * 24 * 60), 3, "2026-10-31"), "Oct 31");
-    }
-
-    #[test]
-    /// Right padding for the invite code text field. In English ("Join"), the button is ~58 px wide,
-    /// so 84 px leaves a clean margin from the button placed at right: 8 px. In locales with longer
-    /// labels (French "Rejoindre", German "Beitreten", Ukrainian "Приєднатися"), the button is wider;
-    /// expand the field's padding so the button never overlaps the entered text or placeholder (#9507).
-    fn friend_code_padding_right_clears_localized_join_button() {
-        for label in [
-            "Join",
-            "Rejoindre",
-            "Beitreten",
-            "Приєднатися",
-            "Unirse",
-            "Dołącz",
-            "Reunir-se",
-        ] {
-            let pr = friend_code_padding_right(label);
-            let btn_width = 28. + label.chars().count() as f32 * 8.5;
-            let btn_right_extent = 8. + btn_width;
-            assert!(
-                pr >= btn_right_extent + 10.,
-                "padding {pr} must clear button right extent {btn_right_extent} for label '{label}'"
-            );
-        }
     }
 }

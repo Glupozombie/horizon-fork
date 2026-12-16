@@ -24,22 +24,28 @@ impl Launcher {
             .find(|tab| *tab == self.home_tab)
             .unwrap_or(HomeTab::Mods);
         // Icons beside the names only where every tab still has the room for both.
-        let icons = self.window_width >= crate::glass_home::SIDE_BY_SIDE + 160.;
-        let active = tabs.iter().position(|(tab, _)| *tab == open).unwrap_or(0);
+        let icons = false;
+        // Shut, no tab is marked: the row only offers them.
+        let shown = self.home_panel_open;
+        let active = if shown {
+            tabs.iter().position(|(tab, _)| *tab == open).unwrap_or(0)
+        } else {
+            usize::MAX
+        };
         let items: Vec<_> = tabs
             .into_iter()
             .map(|(tab, count)| {
                 let (name, icon) = match tab {
                     HomeTab::Overview => (tr("Overview"), "dashboard-square-01"),
-                    HomeTab::Mods => (tr("Installed mods"), "puzzle"),
-                    HomeTab::Packs => (tr("Resource packs"), "image-01"),
+                    HomeTab::Mods => (tr("Mods"), "puzzle"),
+                    HomeTab::Packs => (tr("Resource Packs"), "image-01"),
                     HomeTab::Shaders => (tr("Shaders"), "flash"),
                     HomeTab::Worlds => (tr("Worlds"), "earth"),
-                    HomeTab::Multiplayer => (tr("Saved servers"), "user-multiple-02"),
+                    HomeTab::Multiplayer => (tr("Servers"), "user-multiple-02"),
                     HomeTab::Screenshots => (tr("Screenshots"), "image-01"),
                     HomeTab::Console => (tr("Log"), "computer-terminal-01"),
                 };
-                let on = tab == open;
+                let on = shown && tab == open;
                 let ink_of = white(if on { ink::FULL } else { ink::BODY });
                 ui::pill_tab(format!("home-tab-{tab:?}"), on, 38., &t)
                     // Each grows from its own width, so long names keep their room.
@@ -65,8 +71,33 @@ impl Launcher {
                             .text_color(white(ink::DIM))
                             .child(n.to_string())
                     }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.home_tab = tab;
+                    // A tab opens the panel on it; the open tab again shuts it.
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if this.home_panel_open && this.home_tab == tab {
+                            this.home_panel_open = false;
+                        } else {
+                            this.home_tab = tab;
+                            this.home_panel_open = true;
+                            // The view opens under the row: bring it up once it is laid out.
+                            // Only as far as its tab row reaching the top: a long view (Screenshots)
+                            // starts at its beginning, not its end.
+                            // Two frames: the first lays the open panel out, the second reads it.
+                            cx.on_next_frame(window, |_, window, cx| {
+                                cx.on_next_frame(window, |this, _, cx| {
+                                    let handle = &this.content_scroll.handle;
+                                    if let Some(top) = this.home_panel_top.get() {
+                                        let offset = handle.offset();
+                                        let lowest = -handle.max_offset().y;
+                                        let y = (offset.y - (top - handle.bounds().top()))
+                                            .max(lowest)
+                                            .min(px(0.));
+                                        handle.set_offset(gpui::point(offset.x, y));
+                                    }
+                                    cx.notify();
+                                });
+                                cx.notify();
+                            });
+                        }
                         cx.notify();
                     }))
             })
@@ -83,6 +114,7 @@ impl Launcher {
             .child(crate::glass::measure(self.home_strip.clone()));
         let strip = ui::pill_strip("home-tabs", active, 38., 8., row, items).w_full();
         let body: Option<AnyElement> = match open {
+            _ if !shown => None,
             // The glass look has no Overview: its pieces live in their own tabs, Versions has the
             // patch notes, and what Play needs sits above the tabs.
             HomeTab::Overview => None,
@@ -106,9 +138,27 @@ impl Launcher {
         };
         div()
             .relative()
+            // A press on the panel stays here: one outside it, on Home, closes it.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // `mt-12` under the head, of which Home's own gap gives 28.
             .mt(px(20.))
-            .child(crate::glass::tabbed(self.home_strip.clone()))
+            // The clean look: the panel spans the whole window, edge to edge, and reaches its
+            // foot; its content keeps the page's gutter.
+            .mx(px(-theme::PAGE_GUTTER))
+            .mb(px(-48.))
+            .px(px(theme::PAGE_GUTTER - 16.))
+            .pt(px(8.))
+            .pb(px(if shown { 24. } else { 12. }))
+            // A flat glass band across the window; the strip's own pill marks the open tab.
+            .child(crate::glass::backdrop(crate::glass::Kind::Glass, 0.))
+            .child({
+                let top = self.home_panel_top.clone();
+                gpui::canvas(move |b, _, _| top.set(Some(b.top())), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+            })
             .child(
                 div()
                     .relative()
@@ -118,19 +168,21 @@ impl Launcher {
                     .overflow_hidden()
                     .child(strip),
             )
-            .child(
-                div().relative().p(px(8.)).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .min_h(px(BODY))
-                        .px(px(4.))
-                        .pt(px(8.))
-                        .pb(px(4.))
-                        .children(body),
-                ),
-            )
+            .when(shown, |d| {
+                d.child(
+                    div().relative().p(px(8.)).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.))
+                            .min_h(px(BODY))
+                            .px(px(4.))
+                            .pt(px(8.))
+                            .pb(px(4.))
+                            .children(body),
+                    ),
+                )
+            })
     }
 }
 

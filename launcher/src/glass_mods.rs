@@ -54,7 +54,7 @@ impl Launcher {
         let head = ui::page_head(
             tr("Mods"),
             trf(
-                "Everything you install goes into {instance}. Pick another instance on the left to fill that one.",
+                "Everything you install goes into {instance}.",
                 &[("instance", &instance)],
             ),
         )
@@ -82,18 +82,21 @@ impl Launcher {
             items,
         )
         .flex_none();
-        let wide = self.window_width >= crate::glass_home::SIDE_BY_SIDE;
+        // One layout at every width: the details stay beside the list.
+        let wide = true;
         let header = if wide {
             div()
                 .flex()
                 .flex_row()
-                .items_end()
-                .justify_between()
+                .items_center()
                 .gap(px(20.))
                 .pt(px(40. - crate::glass::CONTENT_INSET))
                 .mb(px(28.))
-                .child(head.min_w_0())
+                // The page has no title now: its kinds lead on the left.
                 .child(tabs)
+                .child(head.min_w_0())
+                .child(div().flex_1())
+                .children(self.browse_instance_picker(cx))
         } else {
             div()
                 .flex()

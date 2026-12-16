@@ -506,22 +506,6 @@ impl Launcher {
             None => self.prepare_log.make_contiguous(),
         };
         let count = source.len();
-        let note = match self.client {
-            _ if from_file && count == 0 => tr("Game log").to_string(),
-            _ if from_file => trf(
-                "{count} lines from the last run",
-                &[("count", &count.to_string())],
-            )
-            .to_string(),
-            Some(_) => trf(
-                "{count} lines, the game is running",
-                &[("count", &count.to_string())],
-            ),
-            None => trf(
-                "{count} lines from the last run",
-                &[("count", &count.to_string())],
-            ),
-        };
         let search = self.servers.value(Field::ConsoleSearch).trim().to_string();
         let level = self.console.level;
         let floor = match level {
@@ -657,11 +641,7 @@ impl Launcher {
                         .on_click(move |_, _, cx| crate::glass_toast::open(cx, &latest)),
                 )
             });
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .child(ui::list_head(note))
-            .child(tools);
+        let mut body = div().flex().flex_col().child(tools);
         // Share log asks first, on a card as the patch log's (white at 4 %, round at 14).
         if self.console.confirm_share {
             body = body.child(

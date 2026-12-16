@@ -431,7 +431,19 @@ impl Launcher {
         page = page.children(self.api_notice(cx));
         page = if t.glass {
             // What Play still needs (and an open export or launch panel), above the tabs.
-            page.child(rows).child(self.glass_home_tabs(cx))
+            // A press anywhere on Home outside the open panel closes it.
+            page.on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    if this.home_panel_open {
+                        this.home_panel_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(rows)
+            .child(div().flex_1())
+            .child(self.glass_home_tabs(cx))
         } else {
             page.child(self.home_tabs(rows, cx))
         };

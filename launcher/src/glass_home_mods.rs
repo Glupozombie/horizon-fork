@@ -21,6 +21,23 @@ impl Launcher {
             .selected_instance()
             .map(|i| i.name.clone())
             .unwrap_or_default();
+        let folder = self
+            .selected_instance()
+            .map(|i| i.home.join(native_mods::INSTALLED));
+        let open_folder = |id: &'static str, empty: bool| {
+            let folder = folder.clone();
+            let button = if empty {
+                ui::empty_button(id, "folder-01", tr("Open folder"))
+            } else {
+                ui::quiet(id, tr("Open folder"), 36., &t)
+            };
+            button.on_click(move |_, _, cx| {
+                if let Some(folder) = &folder {
+                    let _ = std::fs::create_dir_all(folder);
+                    crate::glass_toast::open(cx, folder);
+                }
+            })
+        };
         let m = &self.instance_mods;
         let (fresh, count) = (m.fresh, m.list.len());
         let mut body = div().flex().flex_col();
@@ -34,18 +51,30 @@ impl Launcher {
             return body.child(
                 ui::empty()
                     .flex()
-                    .gap(px(4.))
+                    .flex_col()
+                    .items_start()
+                    .gap(px(14.))
                     .child(trf("No mods in {name} yet.", &[("name", &name)]))
-                    .child(ui::link("instance-mods-find", tr("Find mods")).on_click(find_mods(cx))),
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                ui::empty_button(
+                                    "instance-mods-find",
+                                    "search-01",
+                                    tr("Find Mods"),
+                                )
+                                .on_click(find_mods(cx)),
+                            )
+                            .child(
+                                ui::empty_button("instance-mods-add", "plus-sign", tr("Add Mods"))
+                                    .on_click(add_mods(cx)),
+                            )
+                            .child(open_folder("instance-mods-folder", true)),
+                    ),
             );
         }
-        let note = match count {
-            1 => trf("1 mod in {name}", &[("name", &name)]),
-            _ => trf(
-                "{count} mods in {name}",
-                &[("count", &count.to_string()), ("name", &name)],
-            ),
-        };
         let filter = self
             .servers
             .value(Field::InstanceModsFilter)
@@ -81,7 +110,7 @@ impl Launcher {
             }))
         });
         body = body.child(
-            ui::list_head(note).child(
+            ui::list_tools().child(
                 div()
                     .flex()
                     .items_center()
@@ -89,15 +118,26 @@ impl Launcher {
                     .child(field)
                     .children(update_all)
                     .children(remove_missing)
+                    .child(open_folder("instance-mods-folder", false))
                     .child(
                         ui::quiet_icon(
-                            "instance-mods-add",
-                            Some("plus-sign"),
-                            tr("Find mods"),
+                            "instance-mods-find",
+                            Some("search-01"),
+                            tr("Find Mods"),
                             36.,
                             &t,
                         )
                         .on_click(find_mods(cx)),
+                    )
+                    .child(
+                        ui::quiet_icon(
+                            "instance-mods-add",
+                            Some("plus-sign"),
+                            tr("Add Mods"),
+                            36.,
+                            &t,
+                        )
+                        .on_click(add_mods(cx)),
                     ),
             ),
         );
@@ -370,6 +410,10 @@ impl Launcher {
             Some(_) if unbuilt == Some(true) => (tr("Needs build"), ui::warn()),
             Some(_) => (tr("Ready"), ui::live()),
         };
+        // Off and Ready are the toggle's to say: only something to act on is written.
+        if word == tr("Off") || word == tr("Ready") {
+            return div();
+        }
         let shown = div()
             .flex()
             .flex_none()
@@ -631,6 +675,62 @@ impl Launcher {
 }
 
 /// Find mods: the Mods page, to add some to this instance.
+/// Add Mods: mod files picked from disk, copied into the selected instance.
+fn add_mods(cx: &mut Context<Launcher>) -> Listener<ClickEvent> {
+    Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+        this.choose_mod_files(cx);
+    }))
+}
+
+impl Launcher {
+    /// Asks for mod files and copies them in: a `.hnmod` into `horizon-native-mods/`, any other
+    /// (a wasm or content `.hmod`) into `horizon-mods/`.
+    fn choose_mod_files(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr("Add").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.add_mod_files(paths);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn add_mod_files(&mut self, paths: Vec<std::path::PathBuf>) {
+        let Some(home) = self.selected_instance().map(|i| i.home.clone()) else {
+            return;
+        };
+        let mut added = 0;
+        for path in paths {
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            let native = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("hnmod"));
+            let dir = home.join(if native {
+                native_mods::INSTALLED
+            } else {
+                horizon_platform::mod_package::mod_list::DIR
+            });
+            match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&path, dir.join(name))) {
+                Ok(_) => added += 1,
+                Err(e) => crate::glass_toast::say(format!("{}: {e}", name.to_string_lossy())),
+            }
+        }
+        if added > 0 {
+            self.instance_mods_changed();
+        }
+    }
+}
+
 fn find_mods(cx: &mut Context<Launcher>) -> Listener<ClickEvent> {
     Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
         this.go(Page::Mods);

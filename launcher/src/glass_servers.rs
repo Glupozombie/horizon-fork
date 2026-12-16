@@ -364,9 +364,6 @@ impl Launcher {
                 ),
             );
         }
-        if let Some(n) = self.servers.note.clone() {
-            out.push(line(Some(ui::live()), n));
-        }
         if running && !self.servers.restart_needed.is_empty() {
             let names: Vec<String> = self
                 .servers
@@ -866,6 +863,7 @@ pub(super) fn glass_setting_row(
 ) -> Div {
     let note = match error {
         Some(e) => ui::card_note(tr(e)).text_color(gpui::rgb(horizon_theme::glass::DANGER)),
+        None if about.is_empty() => div(),
         None => ui::card_note(about).text_color(white(0.6)),
     };
     div()

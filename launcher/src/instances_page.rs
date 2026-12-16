@@ -565,12 +565,6 @@ impl Launcher {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(instance) => {
-                        let name = [("name", instance.name.as_str())];
-                        crate::glass_toast::say(if edited {
-                            trf("Saved {name}", &name)
-                        } else {
-                            trf("Created {name}", &name)
-                        });
                         this.select_instance(&instance);
                         this.reload_instances();
                         if let Some(d) = &mut this.instances.dialog {
@@ -1078,17 +1072,8 @@ impl Launcher {
         if self.client.is_some() || self.starting_client.is_some() {
             return;
         }
-        let name = self
-            .instances
-            .list
-            .iter()
-            .find(|i| i.id == id)
-            .map(|i| i.name.clone());
         match instances::delete_with_selection(id) {
             Ok((_, saved)) => {
-                if let Some(name) = name {
-                    crate::glass_toast::say(trf("Deleted {name}", &[("name", &name)]));
-                }
                 self.instances.confirm_delete = None;
                 self.instances.delete_error = None;
                 // Play starts Horizon again; the window's copy of the settings says so too.

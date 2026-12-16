@@ -13,7 +13,7 @@ pub(super) struct WorldPacks {
     open: Option<PathBuf>,
     list: Vec<DataPack>,
     confirm_remove: Option<String>,
-    note: Option<Result<String, String>>,
+    pub(super) note: Option<Result<String, String>>,
 }
 
 impl WorldPacks {
@@ -152,12 +152,8 @@ impl Launcher {
                     ),
             );
         let mut failed = None;
-        match &self.world_packs.note {
-            Some(Ok(m)) => {
-                head = head.child(text(theme::CAPTION).text_color(t.muted).child(m.clone()))
-            }
-            Some(Err(e)) => failed = Some(notice(e.clone(), &t)),
-            None => {}
+        if let Some(Err(e)) = &self.world_packs.note {
+            failed = Some(notice(e.clone(), &t));
         }
         if self.world_packs.list.is_empty() {
             head = head.child(text(theme::CAPTION).text_color(t.muted).child(tr(

@@ -128,7 +128,7 @@ impl Launcher {
                 cx.notify();
             }),
         );
-        let wide = self.window_width >= crate::glass_home::SIDE_BY_SIDE;
+        let wide = true;
         let page_title = ui::page_head(
             tr("Versions"),
             tr(

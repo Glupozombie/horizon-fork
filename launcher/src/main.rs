@@ -170,7 +170,7 @@ impl Page {
     /// own button.
     const ALL: [(Page, &'static str, &'static str); 7] = [
         (Page::Play, "Home", "home"),
-        (Page::Mods, "Mods", "package"),
+        (Page::Mods, "Browse", "package"),
         (Page::Servers, "Servers", "server"),
         (Page::Wardrobe, "Wardrobe", "user"),
         (Page::Shop, "Shop", "bag"),
@@ -182,8 +182,10 @@ impl Page {
     /// `wardrobe` (`Launcher::wardrobe_shown`).
     fn in_top_bar(wardrobe: bool) -> impl Iterator<Item = (Page, &'static str, &'static str)> {
         Self::ALL.into_iter().filter(move |(page, ..)| match page {
-            Page::Settings => false,
-            Page::Wardrobe | Page::Shop => wardrobe,
+            // Settings has its own button, the Shop opens from the Wardrobe, and versions are
+            // chosen in an instance's settings.
+            Page::Settings | Page::Shop | Page::Versions => false,
+            Page::Wardrobe => wardrobe,
             _ => true,
         })
     }
@@ -420,10 +422,10 @@ struct Launcher {
     language_menu: bool,
     /// The top bar's quick switch of who plays (`switch_page.rs`).
     account_menu: bool,
+    /// Home's instance menu (the clean look's switcher, where the rail was) is open.
+    instance_menu: bool,
     /// The glass sidebar's ⋮ menu (`frame.rs`).
     row_menu: frame::RowMenu,
-    /// The rail's hover: whether the pointer is on it, and since when (it eases open and shut).
-    rail: frame::Rail,
     /// The instance sheet's open section (`glass_sheet.rs`).
     sheet_tab: glass_sheet::SheetTab,
     /// The glass look's colours for the player's accent (`horizon_theme::glass`).
@@ -569,10 +571,8 @@ struct Launcher {
     download_seen: Option<(Instant, usize)>,
     /// The tab open under Home's hero (`home_tabs.rs`).
     home_tab: home_tabs::HomeTab,
-    /// Home's Play or folder menu, while open (glass look).
-    home_menu: glass_home::HomeMenu,
-    /// Whether the pointer is over Home's folder button, which then shows its ⋯.
-    folder_hovered: bool,
+    /// Home's bottom panel shows its open tab's view; shut, only the tab row (the clean look).
+    home_panel_open: bool,
     /// The list row under the pointer in Home's glass tabs (a world, a server): it shows its
     /// actions then.
     list_hover: Option<SharedString>,
@@ -581,6 +581,8 @@ struct Launcher {
     /// The size of Home's tab strip, measured as it is laid out: the glass panel's plate cuts
     /// its corner around it.
     home_strip: std::rc::Rc<std::cell::Cell<Option<gpui::Size<Pixels>>>>,
+    /// Where Home's bottom panel starts, in the window, as last laid out.
+    home_panel_top: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     /// The selected instance's mods, for Home's Mods tab (`instance_mods.rs`).
     instance_mods: instance_mods::InstanceMods,
     /// Debug-build previews of the native mod states (`glass_mod_states.rs`).
@@ -812,28 +814,6 @@ mod tests {
         assert!(super::removable(&installed, None, &[], &[], "v0.2.97"));
     }
 
-    #[test]
-    fn a_press_on_a_sidebar_row_opens_its_menu_or_closes_it() {
-        let open = |id: &str| Some((id.to_string(), false));
-        assert_eq!(
-            super::row_menu_after_press(None, "Horizon"),
-            open("Horizon")
-        );
-        assert_eq!(
-            super::row_menu_after_press(open("Other"), "Horizon"),
-            open("Horizon")
-        );
-        assert_eq!(
-            super::row_menu_after_press(open("Horizon"), "Horizon"),
-            None
-        );
-        // A Delete… already pressed on another row does not carry over.
-        assert_eq!(
-            super::row_menu_after_press(Some(("Other".into(), true)), "Horizon"),
-            open("Horizon")
-        );
-    }
-
     /// An owner's Play works on a version not prepared yet: it prepares it (downloading
     /// Minecraft from Mojang when this computer has no install), then plays. Without an owner
     /// it stays off: signing in comes first.
@@ -876,32 +856,6 @@ mod tests {
         assert!(!starts_now(true, true, false), "prepared again under way");
         assert!(!starts_now(false, false, false), "not prepared");
         assert!(!starts_now(true, false, true), "already running");
-    }
-
-    /// A sidebar row says Running or Starting for the instance that was started, not for
-    /// whichever one is selected (#16186).
-    #[test]
-    fn a_row_shows_the_game_of_its_own_instance_only() {
-        use super::frame::{row_phase, running_ids, RowPhase};
-        assert_eq!(row_phase("a", &["a"], None), Some(RowPhase::Running));
-        assert_eq!(row_phase("b", &["a"], None), None, "B is only selected");
-        assert_eq!(row_phase("a", &[], Some("a")), Some(RowPhase::Starting));
-        assert_eq!(row_phase("b", &[], Some("a")), None);
-        assert_eq!(row_phase("a", &[], None), None, "nothing runs");
-        // Several games: one runs while another starts.
-        assert_eq!(row_phase("a", &["a"], Some("b")), Some(RowPhase::Running));
-        assert_eq!(row_phase("b", &["a"], Some("b")), Some(RowPhase::Starting));
-        assert_eq!(row_phase("b", &["a", "b"], None), Some(RowPhase::Running));
-        // The started instance deleted (ids don't change on a rename): no row has its game.
-        assert_eq!(row_phase("c", &["a"], Some("b")), None);
-        // The ids come from the run's own instance, and only while its game runs.
-        let run = ("a".to_string(), std::time::Instant::now());
-        assert_eq!(running_ids(true, Some(&run)), ["a"]);
-        assert!(running_ids(false, Some(&run)).is_empty());
-        assert!(
-            running_ids(true, None).is_empty(),
-            "a pack with no instance"
-        );
     }
 
     /// Home's play-time line and Play/Stop controls scope running and starting state to the

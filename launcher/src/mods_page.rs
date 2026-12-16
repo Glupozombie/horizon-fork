@@ -708,9 +708,6 @@ impl Launcher {
                 Event::Done(result, modpack) => {
                     done = true;
                     m.busy = None;
-                    if let Ok(said) = &result {
-                        crate::glass_toast::say(said.clone());
-                    }
                     m.message = Some(result);
                     m.reload_installed();
                     m.installed_list.reset();
@@ -1641,9 +1638,6 @@ impl Launcher {
             None => installed::remove(&home, id),
         }
         .map(|e| trf("Removed {name}.", &[("name", &e.title)]));
-        if let Ok(said) = &removed {
-            crate::glass_toast::say(said.clone());
-        }
         self.mods.message = Some(removed.clone());
         self.mods.reload_installed();
         self.mods.installed_list.reset();
@@ -1777,10 +1771,7 @@ impl Launcher {
             if self.instances.list.len() < 2 {
                 trf("Installs into {instance}.", &name)
             } else {
-                trf(
-                    "Installs into {instance}: pick another instance on the left.",
-                    &name,
-                )
+                trf("Installs into {instance}: switch instances on Home.", &name)
             },
         ))
     }
@@ -1913,16 +1904,9 @@ impl Launcher {
                     ),
             );
         }
-        match &self.mods.message {
-            Some(Ok(done)) => out.push(
-                plate(&t)
-                    .p(px(16.))
-                    .text_size(px(theme::UI.px))
-                    .text_color(t.ink)
-                    .child(done.clone()),
-            ),
-            Some(Err(e)) => out.push(notice(e.clone(), &t)),
-            None => {}
+        // Only a failure is said: what worked shows in the list.
+        if let Some(Err(e)) = &self.mods.message {
+            out.push(notice(e.clone(), &t));
         }
         out
     }
@@ -2101,11 +2085,6 @@ impl Launcher {
                         .cursor_pointer()
                         // Its id sits under the row's own, so one name serves every row.
                         .child(switch("mods-switch-knob", on, &t))
-                        .child(text(theme::LABEL).text_color(t.ink_soft).child(if on {
-                            tr("On")
-                        } else {
-                            tr("Off")
-                        }))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.mods_switch(&entry);
                             cx.notify();

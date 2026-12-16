@@ -1320,7 +1320,7 @@ impl Launcher {
     /// The Wardrobe's one way to the Shop tab, a plain secondary button (the Shop has the
     /// cosmetics to try on and buy; paying happens on playhorizon.dev).
     fn shop_link(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = "Get more cosmetics";
+        let label = "Shop";
         button(id, label, Kind::Secondary, &self.theme).on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
                 this.go(Page::Shop);

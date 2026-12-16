@@ -196,6 +196,65 @@ fn note(s: &str) -> Option<AnyElement> {
 }
 
 impl Launcher {
+    /// Discord and the project's links, which the rail's foot held: one quiet row of buttons.
+    fn about_links(&self, _cx: &mut Context<Self>) -> Div {
+        let links = [
+            (
+                "about-discord",
+                tr("Discord"),
+                "discord",
+                self.links.discord.clone(),
+            ),
+            (
+                "about-sponsor",
+                tr("Sponsor"),
+                "favourite",
+                self.links.sponsor.clone(),
+            ),
+            (
+                "about-roadmap",
+                tr("Roadmap"),
+                "map",
+                self.links.roadmap.clone(),
+            ),
+            (
+                "about-docs",
+                tr("Documentation"),
+                "book",
+                self.links.docs.clone(),
+            ),
+            (
+                "about-website",
+                tr("Website"),
+                "globe-02",
+                self.links.website.clone(),
+            ),
+        ];
+        let mut row = div().flex().flex_wrap().gap(px(8.)).px(px(12.)).py(px(12.));
+        for (id, name, icon, url) in links {
+            if url.is_empty() {
+                continue;
+            }
+            row = row.child(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(36.))
+                    .px(px(14.))
+                    .rounded(px(radius::CONTROL))
+                    .bg(white(0.05))
+                    .hover(|s| s.bg(white(0.1)))
+                    .cursor_pointer()
+                    .child(ui::icon(icon, 16., white(ink::SOFT)))
+                    .child(ui::text(13.5, FontWeight::MEDIUM, ink::FULL).child(name))
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        row
+    }
+
     pub(super) fn glass_settings(&mut self, b: Built, cx: &mut Context<Self>) -> Div {
         if crate::glass_storage::count_now(
             self.storage_report.is_some(),
@@ -231,7 +290,7 @@ impl Launcher {
         } else {
             sections
         };
-        let wide = self.window_width >= crate::glass_home::COMPACT;
+        let wide = true;
         let items: Vec<Stateful<Div>> = if searching {
             hits.iter()
                 .enumerate()
@@ -285,7 +344,10 @@ impl Launcher {
         };
         let field = self.settings_search_field(&query, cx);
         let nav = if wide {
-            card()
+            // The list floats beside the cards, with no card of its own.
+            div()
+                .flex()
+                .flex_col()
                 .flex_none()
                 .w(px(220.))
                 .gap(px(4.))
@@ -432,18 +494,18 @@ impl Launcher {
             this.go(this.behind);
             cx.notify();
         }));
-        let card = ui::dialog_plate(radius::MODAL)
+        // Full screen: the whole window under the top bar, the content in a centred column.
+        let card = div()
             .id("settings-card")
             .occlude()
             .relative()
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(960.))
+            .max_w(px(1120.))
             .h_full()
-            .max_h(px(660.))
-            .px(px(18.))
-            .pb(px(16.))
+            .px(px(32.))
+            .pb(px(24.))
             .child(
                 div()
                     .relative()
@@ -453,7 +515,7 @@ impl Launcher {
                     .min_h_0()
                     .child(body),
             )
-            .child(div().absolute().top(px(14.)).right(px(14.)).child(close));
+            .child(div().absolute().top(px(14.)).right(px(32.)).child(close));
         div()
             .id("settings-dialog")
             .absolute()
@@ -461,9 +523,7 @@ impl Launcher {
             .left_0()
             .size_full()
             .flex()
-            .items_center()
             .justify_center()
-            .p(px(24.))
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             // Frosted glass over the page the player was on: the blurred sky laid partly over it,
@@ -476,7 +536,6 @@ impl Launcher {
                         .top_0()
                         .left_0()
                         .size_full()
-                        .opacity(0.62)
                         .child(ui::scrim_backdrop()),
                 )
             })
@@ -486,14 +545,7 @@ impl Launcher {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(ui::scrim().opacity(if ui::light() { 0.2 } else { 0.4 }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            this.go(this.behind);
-                            cx.notify();
-                        }),
-                    ),
+                    .bg(ui::scrim().opacity(if ui::light() { 0.3 } else { 0.55 })),
             )
             .child(card)
     }
@@ -588,7 +640,7 @@ impl Launcher {
             .bg(white(0.08))
             .child(ui::icon("computer", 21., white(0.8)))
             .into_any_element();
-        let wide = self.window_width >= crate::glass_home::SIDE_BY_SIDE;
+        let wide = true;
         div()
             .flex()
             .when(wide, |d| d.flex_row())
@@ -660,7 +712,7 @@ impl Launcher {
             .child(index_row(
                 0,
                 tr("Show the Horizon logo at startup"),
-                note("Shown for a moment while the version list loads."),
+                None,
                 Some(b.opening.into_any_element()),
                 &t,
             ));
@@ -713,7 +765,8 @@ impl Launcher {
                     Some(b.menu_entry.into_any_element()),
                     &t,
                 ))
-            });
+            })
+            .child(self.about_links(cx));
         vec![
             launcher,
             appearance,
@@ -790,20 +843,12 @@ pub(super) fn nav_item(
         .text_size(px(14.))
         .active(|s| s.bg(white(0.1)));
     let d = if on {
-        d.bg(ui::color(accent).opacity(0.16))
-            .border_color(ui::color(soft).opacity(0.5))
+        // The clean look: a soft fill marks the section, no outline or bar.
+        let _ = accent;
+        d.bg(white(0.08))
+            .border_color(gpui::transparent_black())
             .font_weight(FontWeight::MEDIUM)
             .text_color(white(ink::FULL))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(-1.))
-                    .top(px(10.))
-                    .bottom(px(10.))
-                    .w(px(3.))
-                    .rounded_full()
-                    .bg(ui::color(soft)),
-            )
     } else {
         d.border_color(gpui::transparent_black())
             .text_color(white(0.7))

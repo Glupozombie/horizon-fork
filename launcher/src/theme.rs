@@ -29,7 +29,7 @@ pub const CONTROL: f32 = 34.;
 /// The top bar, and the sidebar of instances and servers.
 pub const TOPBAR: f32 = 56.;
 pub const SIDEBAR: f32 = 248.;
-pub const PAGE_GUTTER: f32 = 32.;
+pub const PAGE_GUTTER: f32 = 48.;
 
 /// Motion: short and eased out, never bouncy.
 pub const MOVE: Duration = tokens::MOVE.duration();

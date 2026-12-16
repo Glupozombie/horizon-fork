@@ -200,7 +200,33 @@ impl BodyMotion for Played {
 
 impl Launcher {
     pub(crate) fn shop_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let page = div().flex().flex_col().gap(px(28.));
+        // The Shop lives inside the Wardrobe: the way back sits over its title.
+        let back = div()
+            .id("shop-back")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .mt(px(24.))
+            .mb(px(-24.))
+            .cursor_pointer()
+            .text_color(ui::white(horizon_theme::glass::ink::QUIET))
+            .hover(|s| s.text_color(ui::white(horizon_theme::glass::ink::FULL)))
+            .child(
+                ui::icon(
+                    "arrow-right-01",
+                    14.,
+                    ui::white(horizon_theme::glass::ink::QUIET),
+                )
+                .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                    std::f32::consts::PI,
+                ))),
+            )
+            .child(div().text_size(px(13.)).child(tr("Wardrobe").to_string()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.go(Page::Wardrobe);
+                cx.notify();
+            }));
+        let page = div().flex().flex_col().gap(px(28.)).child(back);
         let title = ui::page_head(
             tr("Shop"),
             tr("Try cosmetics on here. You pay on playhorizon.dev."),

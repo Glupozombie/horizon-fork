@@ -249,24 +249,16 @@ pub fn effects() -> Effects {
 
 /// A two-colour fill from `from` to `to` at `angle`, or `from` alone with Gradients off.
 pub fn grad(angle: f32, from: Hsla, to: Hsla) -> gpui::Background {
-    if effects().gradients {
-        gpui::linear_gradient(
-            angle,
-            gpui::linear_color_stop(from, 0.),
-            gpui::linear_color_stop(to, 1.),
-        )
-    } else {
-        from.into()
-    }
+    // The clean look is flat: every fill is its first colour.
+    let _ = (angle, to);
+    from.into()
 }
 
 /// `shadows` with Glow on; with it off only the inset ones (a control's edge light, not a halo).
 pub fn glows(shadows: Vec<gpui::BoxShadow>) -> Vec<gpui::BoxShadow> {
-    if effects().glow {
-        shadows
-    } else {
-        shadows.into_iter().filter(|s| s.inset).collect()
-    }
+    // The clean look is flat: no halos and no edge lights.
+    let _ = shadows;
+    Vec::new()
 }
 
 /// White at `a`: the dark look's ink and fills. In light, the ink at `a`, so every part keeps
@@ -363,9 +355,10 @@ fn hover_fill(id: &SharedString, r: f32, from: f32, to: f32) -> gpui::AnyElement
 /// How opaque white outlines are: every control and inner card at rest, under the pointer, and
 /// open or chosen (redesign pass 2: outlines everywhere, stronger as the pointer comes).
 pub mod edge {
-    pub const REST: f32 = 0.10;
-    pub const HOVER: f32 = 0.24;
-    pub const STRONG: f32 = 0.30;
+    // The clean look draws no outlines: surfaces are told apart by their fill alone.
+    pub const REST: f32 = 0.0;
+    pub const HOVER: f32 = 0.0;
+    pub const STRONG: f32 = 0.0;
 }
 
 /// `id`'s hover layer: a white fill at `fill` and an outline at [`edge::HOVER`], both eased in
@@ -535,7 +528,8 @@ pub fn sheen(id: &SharedString) -> AnyElement {
     // Out of the flow in every state: an in-flow rest div would sit in the button's gap and
     // widen it, so the button would narrow the moment the pointer arrives.
     let nothing = || div().absolute().into_any_element();
-    if crate::motion::still() || !effects().sheen {
+    // The clean look is flat: no sheen.
+    if true || crate::motion::still() || !effects().sheen {
         return nothing();
     }
     let hovered = crate::hover_is(id);
@@ -609,23 +603,6 @@ pub fn dot(tone: Tone) -> Div {
     div().flex_none().size(px(7.)).rounded_full().bg(c)
 }
 
-/// The progress bar (`Bar`): 4 px, white at 12 %, filled in the accent's soft shade.
-pub fn bar(value: f32, accent_soft: u32) -> Div {
-    div()
-        .h(px(4.))
-        .w_full()
-        .rounded_full()
-        .overflow_hidden()
-        .bg(white(fill::ACTIVE))
-        .child(
-            div()
-                .h_full()
-                .rounded_full()
-                .w(gpui::relative(value.clamp(0., 1.)))
-                .bg(color(accent_soft)),
-        )
-}
-
 /// A sidebar row (an instance, a server): `rounded-[12px] p-2`, white at 10 % when it is the one
 /// shown, 5 % under the pointer. Its icon and lines go in as children; `pr` leaves room for a
 /// button laid over its right end.
@@ -656,37 +633,6 @@ pub fn row(id: impl Into<SharedString>, current: bool, pr: f32, t: &Theme) -> St
         ))
     };
     keyboard(track_hover(d, id), t)
-}
-
-/// A row's two lines: the name (14 px semibold) and its state after a dot (12.5 px, white at
-/// 65 %), both at the page's 1.5 line height.
-pub fn row_text(name: impl Into<SharedString>, state: (Tone, String)) -> Div {
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .child(
-            text(14., FontWeight::SEMIBOLD, ink::FULL)
-                .line_height(px(21.))
-                .truncate()
-                .child(name.into()),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w_0()
-                .child(dot(state.0))
-                .child(
-                    text(12.5, FontWeight::NORMAL, ink::MUTED)
-                        .line_height(px(18.75))
-                        .truncate()
-                        .child(state.1),
-                ),
-        )
 }
 
 /// A square button with one icon (`ICON_BUTTON`): white at 65 %, white with a 8 % fill under
@@ -978,35 +924,6 @@ pub fn solid(
     )
 }
 
-/// A big square button with one icon (`BIG_ICON`): 56 px, white at 8 %, 13 % under the pointer;
-/// the glyph white at 80 %, white under the pointer.
-pub fn big_icon(id: impl Into<SharedString>, name: &'static str, t: &Theme) -> Stateful<Div> {
-    let id = id.into();
-    let group = SharedString::from(format!("{id}-group"));
-    let glyph = icon(name, 21., white(ink::STRONG))
-        .group_hover(group.clone(), |s| s.text_color(white(ink::FULL)));
-    keyboard(
-        div()
-            .id(id)
-            .group(group)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(56.))
-            .rounded(px(radius::LARGE))
-            .bg(white(fill::BUTTON))
-            .border_1()
-            .border_color(white(edge::REST))
-            .active(|s| s.bg(white(0.18)))
-            .cursor_pointer()
-            .child(back_edge(radius::LARGE, 0.05, true))
-            .child(glyph.relative()),
-        t,
-    )
-}
-
 /// A menu row with a note under its label (`MENU_ITEM`): 14 px medium over 12 px at 55 %, white
 /// at 7 % under the pointer; at 40 % when `locked`. A mark (a tick) can follow on the right.
 pub fn menu_item(
@@ -1198,6 +1115,11 @@ pub fn list_text(name: impl Into<SharedString>, note: impl Into<SharedString>) -
         )
 }
 
+/// The buttons over a tab's list, at its right, with no note: the tab already says the count.
+pub fn list_tools() -> Div {
+    list_head("")
+}
+
 /// A tab's line while it has nothing to list (`Empty`): 14 px, white at 60 %, `px-3 py-10`.
 pub fn empty() -> Div {
     text(14., FontWeight::NORMAL, ink::NOTE)
@@ -1206,12 +1128,38 @@ pub fn empty() -> Div {
         .py(px(40.))
 }
 
+/// An empty tab's action: a flat button with an icon, under the empty tab's line.
+pub fn empty_button(
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .h(px(38.))
+        .px(px(16.))
+        .rounded(px(radius::CONTROL))
+        .bg(white(fill::BUTTON))
+        .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
+        .cursor_pointer()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(white(ink::FULL))
+        .child(icon(icon_name, 16., white(ink::FULL)))
+        .child(label.into())
+}
+
 /// The line over a tab's list (`px-3 pb-2`): its note at 13 px, white at 60 %, then buttons.
 pub fn list_head(note: impl Into<SharedString>) -> Div {
+    let note = note.into();
     div()
         .flex()
         .items_center()
-        .justify_between()
+        .when(note.is_empty(), |d| d.justify_end())
+        .when(!note.is_empty(), |d| d.justify_between())
         .gap(px(12.))
         .px(px(12.))
         .pb(px(8.))
@@ -1220,7 +1168,7 @@ pub fn list_head(note: impl Into<SharedString>) -> Div {
                 .line_height(px(19.5))
                 .min_w_0()
                 .truncate()
-                .child(note.into()),
+                .child(note),
         )
 }
 
@@ -1339,8 +1287,6 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
             let accent2 = self::accent2();
             d.overflow_hidden()
                 .bg(grad(135., color(look.accent), color(accent2)))
-                .border_1()
-                .border_color(white(0.16))
                 .text_color(color(look.on_accent))
                 .font_weight(FontWeight::SEMIBOLD)
                 .shadow(glows(vec![
@@ -1361,7 +1307,7 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
                     },
                 ]))
                 .hover(move |s| {
-                    s.border_color(white(0.34)).shadow(glows(vec![
+                    s.opacity(0.88).border_color(white(0.34)).shadow(glows(vec![
                         gpui::BoxShadow {
                             color: gpui::white().opacity(0.28),
                             offset: gpui::point(px(0.), px(1.)),
@@ -1665,31 +1611,9 @@ pub fn segments<T: Copy + PartialEq + 'static>(
 /// (`clamp(2.25rem, 3.6vw, 3rem)`), its note under it at 15 px on 1.55, white at 70 %, at most
 /// 62 characters wide; 40 px above, 28 below.
 pub fn page_head(title: impl Into<SharedString>, note: impl Into<SharedString>) -> Div {
-    let note: SharedString = note.into();
-    div()
-        .flex()
-        .flex_col()
-        .pt(px(28. - crate::glass::CONTENT_INSET))
-        .mb(px(20.))
-        .child(
-            // A compact title: the page's content, not its name, gets the height.
-            div()
-                .font_family(horizon_theme::glass::DISPLAY_FONT)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(32.))
-                .line_height(px(36.))
-                .text_color(white(ink::FULL))
-                .child(title.into()),
-        )
-        .when(!note.is_empty(), |d| {
-            d.child(
-                text(14., FontWeight::NORMAL, ink::BODY)
-                    .mt(px(8.))
-                    .max_w(px(615.))
-                    .line_height(px(23.25))
-                    .child(note),
-            )
-        })
+    // The clean look: the top bar already names the page, so a page starts with its content.
+    let _ = (title.into(), note.into());
+    div().pt(px(28. - crate::glass::CONTENT_INSET))
 }
 
 /// A small heading in a card (`h3`): 13 px, medium, white at 70 %.

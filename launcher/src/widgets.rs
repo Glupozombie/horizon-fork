@@ -303,10 +303,6 @@ pub(crate) fn button(
 /// Copies to the clipboard, or into `HORIZON_LAUNCHER_CLIPBOARD` when a test run sets it
 /// (`horizon_launcher::desktop_seams`).
 pub(crate) fn copy_to_clipboard(cx: &mut App, item: gpui::ClipboardItem) {
-    match item.text() {
-        Some(text) => glass_toast::say(trf("Copied {text}", &[("text", &text)])),
-        None => glass_toast::say(tr("Copied the picture")),
-    }
     if let Some(file) = horizon_launcher::desktop_seams::clipboard_file() {
         let bytes = match item.entries().first() {
             Some(gpui::ClipboardEntry::Image(image)) => image.bytes.clone(),
@@ -648,18 +644,6 @@ pub(crate) fn removable(
         && installing != Some(tag)
         && installed.iter().any(|t| t == tag)
         && !removing.iter().any(|t| t == tag)
-}
-
-/// The row menu a press on a sidebar row leaves open: that row's, or none when it was already
-/// that row's (the ⋮ and a right click on the row toggle the same way).
-pub(crate) fn row_menu_after_press(
-    open: Option<(String, bool)>,
-    id: &str,
-) -> Option<(String, bool)> {
-    if open.as_ref().is_some_and(|(current, _)| current == id) {
-        return None;
-    }
-    Some((id.to_owned(), false))
 }
 
 pub(crate) fn disabled(b: Stateful<Div>) -> Stateful<Div> {

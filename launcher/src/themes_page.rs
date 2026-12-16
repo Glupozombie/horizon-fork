@@ -212,12 +212,7 @@ impl Launcher {
                 })),
             );
         }
-        let note = Some(
-            div()
-                .child(tr("Each theme remembers the accent you pick under it."))
-                .into_any_element(),
-        );
-        ui::setting_row_stacked(tr("Theme"), note, cards.into_any_element())
+        ui::setting_row_stacked(tr("Theme"), None, cards.into_any_element())
     }
 
     /// Reduced motion: follow the system's, hold everything still, or keep it moving.
@@ -325,13 +320,7 @@ impl Launcher {
         index_row(
             0,
             tr("Accent colour"),
-            Some(
-                div()
-                    .child(tr(
-                        "Horizon's violet by default. Every colour keeps text as easy to read.",
-                    ))
-                    .into_any_element(),
-            ),
+            None,
             Some(
                 div()
                     .flex()
@@ -401,7 +390,7 @@ impl Launcher {
                     })),
             )
             .child(self.field(Field::AccentHex, "#6b4bff", 96., cx).ml(px(4.)));
-        let wide = self.window_width >= crate::glass_home::WIDE;
+        let wide = true;
         let control = div()
             .flex()
             .flex_col()
@@ -418,13 +407,7 @@ impl Launcher {
                         .overflow_hidden(),
                 )
             });
-        let note = Some(
-            div()
-                .child(tr(
-                    "Colours the buttons, the switches and the sky. Pick one, or type any hex colour.",
-                ))
-                .into_any_element(),
-        );
+        let note = None;
         if wide {
             ui::setting_row(tr("Accent colour"), note, Some(control.into_any_element()))
         } else {
@@ -582,13 +565,7 @@ impl Launcher {
         let on = self.settings.performance();
         ui::setting_row(
             tr("Performance mode"),
-            Some(
-                div()
-                    .child(tr(
-                        "Smoother on older computers: a simpler sky and blur, and resizing the window stays smooth.",
-                    ))
-                    .into_any_element(),
-            ),
+            None,
             Some(
                 crate::switch("performance", on, &t)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -699,11 +676,11 @@ impl Launcher {
                     this.theme = this.settings_theme(window);
                     // A failed write keeps the save notice and its retry; the toast must not
                     // claim the old look is gone for good.
-                    crate::glass_toast::say(if saved {
-                        tr("The launcher's look is back to how Horizon ships")
-                    } else {
-                        tr("The launcher's look is reset for now, but it could not be saved")
-                    });
+                    if !saved {
+                        crate::glass_toast::say(tr(
+                            "The launcher's look is reset for now, but it could not be saved",
+                        ));
+                    }
                     cx.notify();
                 }))
                 .into_any_element(),

@@ -232,7 +232,7 @@ pub(super) struct Servers {
     busy: Option<String>,
     job_log: VecDeque<String>,
     problem: Option<Problem>,
-    note: Option<String>,
+    pub(super) note: Option<String>,
     pub(super) create: Option<Create>,
     creating: bool,
     config: Option<Value>,
@@ -2536,11 +2536,6 @@ impl Launcher {
                 cx.notify();
             }))
             .into_any_element();
-        let live = if running {
-            tr("Applies at once.")
-        } else {
-            tr("Used from the next start.")
-        };
         let later = if running {
             tr("Saved now, used after a restart.")
         } else {
@@ -2561,23 +2556,15 @@ impl Launcher {
             ))
             .child(self.setting_row(
                 "Game mode",
-                format!("{} {live}", tr("For players who join for the first time.")),
+                String::new(),
                 self.choice("set-mode", "world.game_mode", &MODES, cx),
             ))
             .child(self.setting_row(
                 "Difficulty",
-                live.into(),
+                String::new(),
                 self.choice("set-difficulty", "world.difficulty", &DIFFICULTIES, cx),
             ))
-            .child(self.setting_row(
-                "Players can hurt each other (PvP)",
-                if running {
-                    tr("A rule of the world. Applies at once.").into()
-                } else {
-                    tr("A rule of the world: start the server to change it.").into()
-                },
-                pvp,
-            ))
+            .child(self.setting_row("PvP", String::new(), pvp))
             .child(self.setting_row(
                 "Most players at once",
                 format!("{} {later}", tr("Operators can always join.")),
@@ -2585,18 +2572,12 @@ impl Launcher {
             ))
             .child(self.setting_row(
                 "View distance",
-                format!(
-                    "{} {later}",
-                    tr("How far players see, in chunks (2 to 32). Lower is lighter.")
-                ),
+                String::new(),
                 self.stepper("server.view_distance", 2..=32, cx),
             ))
             .child(self.setting_row(
                 "Simulation distance",
-                format!(
-                    "{} {later}",
-                    tr("How far from players crops grow and mobs move, in chunks.")
-                ),
+                String::new(),
                 self.stepper("server.simulation_distance", 2..=32, cx),
             ))
             .child(

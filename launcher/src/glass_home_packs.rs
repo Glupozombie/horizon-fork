@@ -18,7 +18,7 @@ impl Launcher {
     ) -> Option<Stateful<Div>> {
         let t = self.theme;
         let instance = self.selected_instance()?;
-        let (home, name) = (instance.home.clone(), instance.name.clone());
+        let home = instance.home.clone();
         self.load_packs_list(home.clone(), cx);
         let (resource, shader) = match kind {
             PackKind::Resource => (self.game_packs.resource.clone(), Vec::new()),
@@ -46,34 +46,55 @@ impl Launcher {
                 },
             )
         };
+        // Find opens Browse on this kind; Add asks for files.
+        let browse_kind = match kind {
+            PackKind::Resource => horizon_launcher::browser::Kind::ResourcePack,
+            PackKind::Shader => horizon_launcher::browser::Kind::Shader,
+        };
+        let find = || {
+            cx.listener(
+                move |this: &mut Self, _: &ClickEvent, _, cx: &mut Context<Self>| {
+                    this.mods_set_kind(browse_kind);
+                    this.go(Page::Mods);
+                    cx.notify();
+                },
+            )
+        };
+        let (find_label, add_label) = match kind {
+            PackKind::Resource => (tr("Find Resource Packs"), tr("Add Resource Packs")),
+            PackKind::Shader => (tr("Find Shaders"), tr("Add Shaders")),
+        };
         if count == 0 {
             return Some(
                 body.child(
                     ui::empty()
                         .flex()
-                        .gap(px(4.))
+                        .flex_col()
+                        .items_start()
+                        .gap(px(14.))
                         .child(match kind {
-                            PackKind::Resource => {
-                                tr("No resource packs. Find them on the Mods page under Modrinth.")
-                            }
-                            PackKind::Shader => {
-                                tr("No shaders. Find them on the Mods page under Modrinth.")
-                            }
+                            PackKind::Resource => tr("No resource packs yet."),
+                            PackKind::Shader => tr("No shaders yet."),
                         })
-                        .child(ui::link("packs-add", tr("Add pack…")).on_click(add())),
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(
+                                    ui::empty_button("packs-find", "search-01", find_label)
+                                        .on_click(find()),
+                                )
+                                .child(
+                                    ui::empty_button("packs-add", "plus-sign", add_label)
+                                        .on_click(add()),
+                                ),
+                        ),
                 ),
             );
         }
-        let note = match count {
-            1 => trf("1 pack in {name}", &[("name", &name)]),
-            _ => trf(
-                "{count} packs in {name}",
-                &[("count", &count.to_string()), ("name", &name)],
-            ),
-        };
         let folder = home.join(kind.folder());
         body = body.child(
-            ui::list_head(note).child(
+            ui::list_tools().child(
                 div()
                     .flex()
                     .gap(px(8.))
@@ -86,15 +107,17 @@ impl Launcher {
                         ),
                     )
                     .child(
-                        ui::quiet_icon("packs-add", Some("plus-sign"), tr("Add pack…"), 36., &t)
+                        ui::quiet_icon("packs-find", Some("search-01"), find_label, 36., &t)
+                            .on_click(find()),
+                    )
+                    .child(
+                        ui::quiet_icon("packs-add", Some("plus-sign"), add_label, 36., &t)
                             .on_click(add()),
                     ),
             ),
         );
-        match self.game_packs.note.clone() {
-            Some(Ok(m)) => body = body.child(ui::list_head(m)),
-            Some(Err(e)) => body = body.child(danger_line(e)),
-            None => {}
+        if let Some(Err(e)) = self.game_packs.note.clone() {
+            body = body.child(danger_line(e));
         }
         if self.client.is_some() {
             body = body.child(ui::list_head(tr(
@@ -129,13 +152,8 @@ impl Launcher {
         let confirming = self.game_packs.confirm_remove.as_ref() == Some(&confirm);
         let running = self.client.is_some();
         let hover = self.list_hover_listener(key.clone(), cx);
-        let mut note = vec![match (pack.kind, pack.enabled) {
-            (PackKind::Resource, true) => tr("Resource pack · on"),
-            (PackKind::Resource, false) => tr("Resource pack · off"),
-            (PackKind::Shader, true) => tr("Shader pack · on"),
-            (PackKind::Shader, false) => tr("Shader pack · off"),
-        }
-        .to_string()];
+        // On or off is the toggle's to say, the kind is the tab's.
+        let mut note: Vec<String> = Vec::new();
         if !pack.description.is_empty() {
             note.push(pack.description.clone());
         }
@@ -215,10 +233,6 @@ impl Launcher {
                 div().child(ui::empty().child(tr("No screenshots yet. Press F2 in the game."))),
             );
         }
-        let count = match list.len() {
-            1 => tr("1 screenshot").to_string(),
-            n => trf("{count} screenshots", &[("count", &n.to_string())]),
-        };
         let folder = horizon_launcher::screenshots::folder(&home);
         // The mockup's blur toggle, then the folder (not in the mockup, kept), the same 32 px
         // `ICON_BUTTON`.
@@ -228,7 +242,7 @@ impl Launcher {
             .items_center()
             .justify_between()
             .h(px(32.))
-            .child(ui::text(13., FontWeight::NORMAL, ink::NOTE).child(count))
+            .child(div())
             .child(
                 div()
                     .flex()

@@ -474,7 +474,9 @@ impl Launcher {
         // One made in the launcher can switch what it plays; the game's home and modpacks
         // play what they were made with.
         let switches = editing.is_none_or(|i| i.kind == instances::Kind::Own);
-        let kinds = [NewKind::Horizon, NewKind::Vanilla, NewKind::Modded];
+        // The clean look makes Horizon instances only: no vanilla or modded Java Edition ones,
+        // so there is no kind to pick.
+        let kinds: [NewKind; 0] = [];
         let names: Vec<&str> = loaders().iter().map(|l| l.name()).collect();
         let modded = match names.split_last() {
             Some((last, [])) => last.to_string(),
@@ -615,8 +617,11 @@ impl Launcher {
                     .gap(px(8.))
                     .children(cards),
             )
-            .child(div().flex_1().min_h(px(32.)))
-            .children(import)
+            // Install a modpack sits beside Create custom: no second link to it here.
+            .child({
+                let _ = import;
+                div().flex_1().min_h(px(32.))
+            })
     }
 }
 

@@ -65,6 +65,10 @@ impl Render for Launcher {
         } else {
             self.page
         };
+        // Home's panel shuts once another page is shown.
+        if shown != Page::Play {
+            self.home_panel_open = false;
+        }
         let content = match shown {
             Page::Play => self.play_page(cx),
             Page::Versions => self.versions_page(cx),
@@ -80,10 +84,12 @@ impl Render for Launcher {
         // The new page fades in and rises a few pixels, as the website's tabs do (`hzl-pop`).
         let content = div()
             .relative()
+            .flex()
+            .flex_col()
             .w_full()
             // Let the page shrink inside the padded flex row so long notices can wrap.
             .min_w_0()
-            .child(content)
+            .child(content.flex_1())
             .with_animation(
                 ElementId::named_usize("page", self.switches),
                 motion::eased(motion::PAGE),
@@ -132,7 +138,8 @@ impl Render for Launcher {
                 sunset,
                 rains,
                 // The sunset is Home's scenery; elsewhere it is dimmed behind the work.
-                dim: sunset && self.page != Page::Play,
+                // The clean look: every page has Home's scene, undimmed.
+                dim: false,
             },
         };
         if self.pushed != Some(pushed) {
@@ -151,13 +158,9 @@ impl Render for Launcher {
         }
         // Dark: the glass frame over the scene; Light keeps the night one over the dawn.
         let (topbar, sidebar) = if t.glass {
-            (
-                self.glass_topbar(window, cx),
-                self.glass_rail(window, cx)
-                    .ml(px(frame::MARGIN))
-                    .mb(px(frame::MARGIN))
-                    .into_any_element(),
-            )
+            // The clean look has no rail: instances are picked on Home, Settings is in the top bar.
+            self.load_packs();
+            (self.glass_topbar(window, cx), div().into_any_element())
         } else {
             (self.topbar(cx), self.sidebar(window, cx).into_any_element())
         };
@@ -202,6 +205,8 @@ impl Render for Launcher {
                                 28.
                             }))
                             .pb(px(48.))
+                            // Home fills the window, so its tab row rests at the foot.
+                            .when(self.page == Page::Play && t.glass, |d| d.min_h_full())
                             .child(content),
                     ),
                 &t,
@@ -290,24 +295,15 @@ impl Render for Launcher {
                     .child(topbar)
                     // The page keeps the collapsed rail's room; the rail opens over it, so the
                     // page never moves or squeezes when the pointer reaches for an instance.
-                    .child(
+                    .child({
+                        let _ = sidebar;
                         div()
                             .relative()
                             .flex()
                             .flex_1()
                             .min_h_0()
-                            .child(div().flex_none().w(px(frame::MARGIN + frame::RAIL)))
                             .child(div().flex().flex_col().flex_1().min_w_0().child(page))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .left_0()
-                                    .flex()
-                                    .child(sidebar),
-                            ),
-                    )
+                    })
             } else {
                 div()
                     .relative()

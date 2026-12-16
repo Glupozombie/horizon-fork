@@ -80,8 +80,6 @@ impl SheetTab {
 }
 
 /// The dialog's largest size: Settings' own.
-const WIDTH: f32 = 960.;
-const HEIGHT: f32 = 660.;
 /// The section list's width.
 const CATS: f32 = 200.;
 
@@ -101,9 +99,7 @@ fn group(title: Option<SharedString>, rows: Div) -> Div {
                 .flex_col()
                 .p(px(2.))
                 .rounded(px(14.))
-                .bg(white(0.03))
-                .border_1()
-                .border_color(white(0.1)),
+                .bg(white(0.04)),
         )
 }
 
@@ -257,64 +253,39 @@ impl Launcher {
             .unwrap_or_default();
         let version = self.sheet_version(&editing);
 
-        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
-            this.close_instance_dialog();
-            cx.notify();
-        });
         let what = match kind {
             NewKind::Horizon => tr("Horizon"),
             NewKind::Vanilla => tr("Vanilla"),
             NewKind::Modded => tr("Modded"),
         };
+        // The head: the instance itself, large, with what it plays under its name.
         let head = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
-            .pl(px(20.))
-            .pr(px(14.))
-            .pt(px(14.))
-            .pb(px(12.))
-            .border_b_1()
-            .border_color(white(0.1))
-            .child(self.glass_instance_icon(&editing, 36.))
+            .gap(px(16.))
+            .h(px(96.))
+            .child(self.glass_instance_icon(&editing, 48.))
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(2.))
                     .flex_1()
                     .min_w_0()
                     .child(
                         div()
                             .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(20.))
-                            .line_height(px(26.))
+                            .text_size(px(26.))
+                            .line_height(px(32.))
                             .text_color(white(ink::FULL))
-                            .child(tr("Instance settings")),
+                            .truncate()
+                            .child(editing.name.clone()),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .min_w_0()
-                            .child(
-                                ui::text(13., FontWeight::MEDIUM, ink::BODY)
-                                    .truncate()
-                                    .child(editing.name.clone()),
-                            )
-                            .child(
-                                ui::text(12., FontWeight::MEDIUM, ink::BODY)
-                                    .flex_none()
-                                    .px(px(8.))
-                                    .py(px(1.))
-                                    .rounded_full()
-                                    .bg(white(0.07))
-                                    .border_1()
-                                    .border_color(white(0.12))
-                                    .child(format!("{what} · {version}")),
-                            ),
+                        ui::text(13., FontWeight::NORMAL, ink::QUIET)
+                            .child(format!("{what} · {version}")),
                     ),
             )
             .child(
@@ -338,13 +309,12 @@ impl Launcher {
 
         // The settings list's entries, on a plate of their own as Settings draws them.
         let changes = self.sheet_changes();
-        let cats = crate::glass::plate(radius::PANEL)
+        let cats = div()
             .flex()
             .flex_col()
             .flex_none()
             .w(px(CATS))
             .gap(px(4.))
-            .p(px(6.))
             .children(SheetTab::shown(&editing).map(|each| {
                 let (label, icon, _) = each.about();
                 // A section with edits Save has not kept carries a dot in the accent.
@@ -422,7 +392,6 @@ impl Launcher {
                             .flex()
                             .items_end()
                             .gap(px(14.))
-                            .child(self.glass_instance_icon(&editing, 56.))
                             .child(section(tr("Name").into(), None, name).flex_1().min_w_0())
                             .child(section(tr("Group (optional)").into(), None, group_field)),
                     )
@@ -509,8 +478,7 @@ impl Launcher {
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .px(px(20.))
-            .py(px(14.))
+            .pt(px(16.))
             // Why Save failed takes the folder's place.
             .child(match error {
                 Some(e) => ui::text(13., FontWeight::NORMAL, ink::FULL)
@@ -518,11 +486,7 @@ impl Launcher {
                     .min_w_0()
                     .text_color(ui::danger())
                     .child(e),
-                None => ui::text(12.5, FontWeight::NORMAL, ink::QUIET)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(short(&editing.home)),
+                None => div().flex_1(),
             })
             .child(
                 ui::quiet_icon(
@@ -539,33 +503,40 @@ impl Launcher {
             )
             .child(buttons.flex_none());
 
-        // Centred over the page, as Settings is: the same plate, size and frosted dimming.
-        let sheet = ui::dialog_plate(radius::MODAL)
+        // Full window, as Settings is: a centred column over the frosted scene, the sections
+        // on the left and the open one on its own glass panel.
+        let sheet = div()
             .id("instance-sheet")
             .occlude()
             .relative()
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(WIDTH))
+            .max_w(px(1120.))
             .h_full()
-            .max_h(px(HEIGHT))
+            .px(px(32.))
+            .pb(px(24.))
             .child(head)
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(12.))
-                    .p(px(12.))
+                    .gap(px(16.))
                     .child(cats)
-                    .child(pane),
+                    .child(
+                        crate::glass::plate(radius::PANEL)
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(pane.relative()),
+                    ),
             )
-            .child(foot.border_t_1().border_color(white(0.1)))
+            .child(foot)
             .with_animation(
                 ElementId::named_usize("sheet-in", 0),
                 motion::eased(motion::POP),
-                |d, p| d.opacity(p),
+                |d, p| d.opacity(p).top(px(motion::PAGE_RISE * (1. - p))),
             );
         Some(
             div()
@@ -575,9 +546,7 @@ impl Launcher {
                 .left_0()
                 .size_full()
                 .flex()
-                .items_center()
                 .justify_center()
-                .p(px(24.))
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .when(!self.settings.performance(), |d| {
@@ -587,7 +556,6 @@ impl Launcher {
                             .top_0()
                             .left_0()
                             .size_full()
-                            .opacity(0.62)
                             .child(ui::scrim_backdrop()),
                     )
                 })
@@ -597,8 +565,7 @@ impl Launcher {
                         .top_0()
                         .left_0()
                         .size_full()
-                        .bg(ui::scrim().opacity(if ui::light() { 0.2 } else { 0.4 }))
-                        .on_mouse_down(gpui::MouseButton::Left, close),
+                        .bg(ui::scrim().opacity(if ui::light() { 0.3 } else { 0.55 })),
                 )
                 .child(sheet)
                 .children(discarding.then(|| self.discard_prompt(cx))),
@@ -924,10 +891,6 @@ impl Launcher {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(instance) => {
-                        crate::glass_toast::say(trf(
-                            "Created {name}",
-                            &[("name", instance.name.as_str())],
-                        ));
                         // The sheet closes onto the copy unless it holds edits made meanwhile
                         // (or is another instance's now): those stay open.
                         let left_alone = this

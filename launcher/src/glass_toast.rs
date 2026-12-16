@@ -1,6 +1,5 @@
-//! What the launcher just did, said for 4.2 s (the mockup's `say`): on a wide window (1280 px
-//! and more) a line in the top bar between the pages and the account, right-aligned at 70 %;
-//! narrower, a glass toast along the window's bottom (`hzl-float`, 20 px corners).
+//! What the launcher just did, said for 4.2 s (the mockup's `say`): a small glass card at the
+//! window's top right that fades away over its last second.
 //!
 //! Any handler can say something, even one with only `&mut App`: the line waits here and the
 //! launcher's drain (every 80 ms) draws it, then lets it go.
@@ -24,13 +23,21 @@ pub(super) fn say(text: impl Into<String>) {
     *line = Some((text.into(), Instant::now(), n));
 }
 
-/// The line still showing, and its number.
-fn current() -> Option<(String, u64)> {
+/// How long the line takes to fade away at the end of its time.
+const FADE: Duration = Duration::from_millis(900);
+
+/// The line still showing, its number, and how much of it is left to see (1, then down to 0
+/// over the last [`FADE`]).
+fn current() -> Option<(String, u64, f32)> {
     let mut line = LINE.lock().unwrap_or_else(|e| e.into_inner());
     if line.as_ref().is_some_and(|l| l.1.elapsed() >= SHOWN) {
         *line = None;
     }
-    line.as_ref().map(|l| (l.0.clone(), l.2))
+    line.as_ref().map(|l| {
+        let left = SHOWN.saturating_sub(l.1.elapsed());
+        let alpha = (left.as_secs_f32() / FADE.as_secs_f32()).clamp(0., 1.);
+        (l.0.clone(), l.2, alpha)
+    })
 }
 
 /// `/Users/me/x` as `~/x`, as the mockup writes folders.
@@ -47,41 +54,42 @@ pub(super) fn tilde(path: &Path) -> String {
 /// Opens `path` in the system's file manager (or its app), and says so.
 pub(super) fn open(cx: &mut App, path: &Path) {
     cx.open_with_system(path);
-    say(trf("Opened {path}", &[("path", &tilde(path))]));
 }
 
 impl Launcher {
     /// From the drain: whether the line changed (a new one, or the last one gone).
     pub(super) fn toast_tick(&mut self) -> bool {
-        let now = current().map(|l| l.1);
+        // What a click did (a mod removed, a pack switched on...) shows in the list itself: the
+        // line saying so is dropped. Errors stay where they are.
+        if let Some(Ok(_)) = &self.mods.message {
+            self.mods.message = None;
+        }
+        fn take_ok<T>(note: &mut Option<Result<T, String>>) -> Option<T> {
+            match note.take() {
+                Some(Ok(v)) => Some(v),
+                other => {
+                    *note = other;
+                    None
+                }
+            }
+        }
+        take_ok(&mut self.game_packs.note);
+        take_ok(&mut self.world_packs.note);
+        take_ok(&mut self.screenshots.note);
+        take_ok(&mut self.worlds.done);
+        self.servers.note = None;
+        let line = current();
+        let now = line.as_ref().map(|l| l.1);
         let changed = now != self.toast_seen;
         self.toast_seen = now;
-        changed
+        // While it fades, each drain draws it a little fainter.
+        changed || line.is_some_and(|l| l.2 < 1.)
     }
 
-    /// The top bar's line, on a wide window (`hidden … xl:block`).
-    pub(super) fn toast_in_topbar(&self) -> Option<Div> {
-        (self.window_width >= 1280.).then(|| {
-            ui::text(13., FontWeight::NORMAL, 0.7)
-                .flex_1()
-                .min_w_0()
-                .pl(px(16.))
-                .text_right()
-                .truncate()
-                .children(current().map(|l| l.0))
-        })
-    }
-
-    /// The toast along the bottom, on a narrower window (`xl:hidden`), and on any window while
-    /// the consent or owner screen covers the top bar: the root draws it above them. The Blocks
-    /// look has no top bar line, so it always floats there, on its own plate.
+    /// The toast: a small card that floats over every page and screen, then fades away.
     pub(super) fn toast_float(&self) -> Option<Div> {
         let t = self.theme;
-        let covered = self.asking_consent() || self.asking_owner();
-        if t.glass && self.window_width >= 1280. && !covered {
-            return None;
-        }
-        let (said, n) = current()?;
+        let (said, n, alpha) = current()?;
         let (toast, line) = if t.glass {
             let line = ui::text(13., FontWeight::NORMAL, ink::FULL).text_color(white(ink::FULL));
             (crate::glass::float(20.), line)
@@ -90,16 +98,16 @@ impl Launcher {
             (toast, text(theme::LABEL).text_color(t.ink))
         };
         Some(
+            // The clean look: a small card at the top right, under the top bar, that fades out.
             div()
                 .absolute()
-                .left(px(16.))
-                .right(px(16.))
-                .bottom(px(16.))
-                // As wide as what it says, in the middle.
-                .flex()
-                .justify_center()
+                .top(px(72.))
+                .right(px(24.))
+                .max_w(px(420.))
+                .opacity(alpha)
                 .child(
                     toast
+                        .shadow_lg()
                         .px(px(16.))
                         .py(px(12.))
                         .child(line.relative().child(said))

@@ -213,7 +213,9 @@ impl NavStrip {
                     }
                 });
             });
-        crate::glass::plate(radius::LARGE)
+        // The clean look: the tabs float on the scene, with no plate behind them.
+        div()
+            .relative()
             .p(px(4.))
             .min_w_0()
             .flex_shrink(1.)
