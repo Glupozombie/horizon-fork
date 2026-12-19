@@ -4494,8 +4494,7 @@ impl SaveDir {
         };
         for (index, section) in chunk.sections.iter_mut().enumerate() {
             if let Some(id) = baked.uniform_section(index) {
-                Arc::make_mut(section).biomes =
-                    PalettedContainer::new(BLOCK_BIOME_STRATEGY, *id);
+                Arc::make_mut(section).biomes = PalettedContainer::new(BLOCK_BIOME_STRATEGY, *id);
             } else if let Some(baked_section) = baked.section(index) {
                 let mut values = [0u32; 4096];
                 for (value, id) in values.iter_mut().zip(baked_section) {
