@@ -81,4 +81,96 @@ mod tests {
         let long = format!("\x01\x18minecraft:keep_inventory\x41{}", "x".repeat(65));
         assert_eq!(game_rule_up(long.as_bytes()).unwrap(), b"\x00");
     }
+
+    // A 26.4 server's or client's packets are in the pinned layout: nothing but the game rule changes. The
+    // bodies below are 26.4's: a 26.3 step run over them would misread or fail (26.4's login and respawn have no
+    // seed or debug flag, its explode no knockback or sound flag, its player_action has cancel_use_item at 7).
+    use crate::adapter::ClientSession;
+
+    const SHORT: &[u8] = &[1, 2, 3, 4, 5];
+
+    #[test]
+    fn a_26_4_servers_play_packets_reach_horizon_untouched() {
+        let session = Session::new(ServerVersion::V26_4);
+        for id in [
+            ids::play::clientbound::LOGIN,
+            ids::play::clientbound::RESPAWN,
+            ids::play::clientbound::EXPLODE,
+            ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
+            ids::play::clientbound::LIGHT_UPDATE,
+            ids::play::clientbound::LEVEL_PARTICLES,
+            ids::play::clientbound::MOVE_ENTITY_POS,
+            ids::play::clientbound::ENTITY_POSITION_SYNC,
+            ids::play::clientbound::ANIMATE,
+        ] {
+            let sent = translate::clientbound(&session, State::Play, id, SHORT).unwrap();
+            assert_eq!(sent, Some((id, None)), "packet {id}");
+        }
+    }
+
+    #[test]
+    fn a_26_4_clients_play_packets_reach_the_server_untouched() {
+        let session = Session::new(ServerVersion::V26_4);
+        // cancel_use_item (7), a 26.4 action: pos, direction, sequence follow.
+        let cancel: &[u8] = &[7, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+        for (id, payload) in [
+            (ids::play::serverbound::PLAYER_ACTION, cancel),
+            (ids::play::serverbound::PUNCH, &[][..]),
+            (ids::play::serverbound::ACCEPT_TELEPORTATION, &[9][..]),
+        ] {
+            let sent = translate::serverbound(&session, State::Play, id, payload).unwrap();
+            assert_eq!(sent, Some((id, payload.to_vec())), "packet {id}");
+        }
+    }
+
+    #[test]
+    fn a_26_4_client_gets_every_packet_as_the_server_wrote_it() {
+        let session = ClientSession::in_play(ServerVersion::V26_4);
+        for id in [
+            ids::play::clientbound::LOGIN,
+            ids::play::clientbound::RESPAWN,
+            ids::play::clientbound::EXPLODE,
+            ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
+            ids::play::clientbound::LIGHT_UPDATE,
+            ids::play::clientbound::ENTITY_POSITION_SYNC,
+            ids::play::clientbound::SET_ENTITY_DATA,
+        ] {
+            let mut body = vec![id as u8];
+            body.extend_from_slice(SHORT);
+            assert_eq!(session.clientbound(&body).unwrap(), Some(body), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_26_4_client_packet_reaches_the_server_as_it_wrote_it() {
+        let session = ClientSession::in_play(ServerVersion::V26_4);
+        let cancel = vec![7, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+        for id in [
+            ids::play::serverbound::PLAYER_ACTION,
+            ids::play::serverbound::PUNCH,
+            ids::play::serverbound::SET_CARRIED_ITEM,
+        ] {
+            let sent = session.serverbound(id, cancel.clone()).unwrap();
+            assert_eq!(sent, Some((id, cancel.clone())), "packet {id}");
+        }
+    }
+
+    #[test]
+    fn a_26_4_login_finished_keeps_its_connection_options() {
+        // The login finished a 26.4 server sends ends with the connection options; they stay for a 26.4 client.
+        let session = ClientSession::new(ServerVersion::V26_4);
+        let body = vec![ids::login::clientbound::LOGIN_FINISHED as u8, 1, 2, 3, 4];
+        assert_eq!(session.clientbound(&body).unwrap(), Some(body));
+    }
+
+    #[test]
+    fn a_26_4_handshake_keeps_a_host_of_a_thousand_characters() {
+        let session = Session::new(ServerVersion::V26_4);
+        let mut sent = vec![0, 0x8b, 0x06, 0xe8, 0x07];
+        sent.extend(std::iter::repeat_n(b'a', 1000));
+        sent.extend([0x63, 0xdd, 2]);
+        let mut expected = sent.clone();
+        expected[1] = 0x8a; // protocol 778, not the pinned 779
+        assert_eq!(session.serverbound(&sent).unwrap(), Some(expected));
+    }
 }

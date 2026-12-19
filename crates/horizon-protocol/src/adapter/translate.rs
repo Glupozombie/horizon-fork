@@ -69,6 +69,10 @@ pub fn clientbound(
     id: i32,
     payload: &[u8],
 ) -> Result<Option<(i32, Option<Vec<u8>>)>> {
+    // 26.4 lays every clientbound packet out as the pinned version does.
+    if session.version == ServerVersion::V26_4 {
+        return Ok(Some((id, None)));
+    }
     let Some(ids) = session.version.ids() else {
         return Ok(Some((id, None)));
     };
@@ -486,10 +490,21 @@ pub fn serverbound(
             .serverbound_id(state, id)
             .map(|mapped| (mapped, payload)))
     };
+    use packet_ids::play::serverbound as sb;
+    // 26.4 differs only in the game rule packet.
+    if session.version == ServerVersion::V26_4 {
+        return renumbered(
+            id,
+            if (state, id) == (State::Play, sb::SET_GAME_RULE) {
+                v26_4::game_rule_down(payload)?
+            } else {
+                payload.to_vec()
+            },
+        );
+    }
     let Some(ids) = session.version.ids() else {
         return renumbered(id, payload.to_vec());
     };
-    use packet_ids::play::serverbound as sb;
     if session.version.at_most(ServerVersion::V1_20_2) {
         if matches!(
             (state, id),
