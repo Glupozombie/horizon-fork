@@ -687,7 +687,12 @@ fn uuid_strings_follow_java_from_string_on_both_datafix_paths() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn legacy_entities_follow_the_26_4_fixers() {
+    // Data from before 1.13 is upgraded with the data fixers' tables of the prepared resources.
+    set_resources(std::path::Path::new(
+        &std::env::var_os("HORIZON_TEST_RESOURCES").expect("resources"),
+    ));
     // Expected values read from vanilla 26.4's EntityCatSplitFix, EntityZombieVillagerTypeFix and
     // ParticleUnflatteningFix (the 26.3 versions dropped Trusting, started zombie types at the profession
     // and kept an upper-case particle id without its namespace).
