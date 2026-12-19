@@ -4497,7 +4497,10 @@ impl SaveDir {
                 Arc::make_mut(section).biomes =
                     PalettedContainer::new(BLOCK_BIOME_STRATEGY, *id);
             } else if let Some(baked_section) = baked.section(index) {
-                let values: Vec<u32> = baked_section.copied().collect();
+                let mut values = [0u32; 4096];
+                for (value, id) in values.iter_mut().zip(baked_section) {
+                    *value = *id;
+                }
                 Arc::make_mut(section).biomes =
                     PalettedContainer::from_values(BLOCK_BIOME_STRATEGY, &values);
             }

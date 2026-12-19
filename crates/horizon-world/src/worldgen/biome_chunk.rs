@@ -267,6 +267,7 @@ impl<T: Clone + PartialEq> BlockBiomeChunk<T> {
         let section = ((y - self.min_y) >> 4) as usize;
         self.sections[section].get(index_block(block[0], y, block[2]))
     }
+    /// Rebuilds the whole section: not for per-block loops.
     pub fn set(&mut self, block: [i32; 3], value: T) {
         let y = block[1].clamp(self.min_y, self.min_y + self.height - 1);
         let section = ((y - self.min_y) >> 4) as usize;
@@ -663,25 +664,50 @@ mod tests {
     }
 
     #[test]
-    fn compact_sections_read_back_like_the_baked_values() {
+    fn compact_sections_read_back_like_the_zoomed_quart_biomes() {
         let pos = ChunkPos::new(2, 9);
-        let mut baked =
-            bake_block_biomes(pos, 0, 32, 7, |q| (q[0] + q[2] + q[1] / 3) as u32 % 4).unwrap();
+        let seed = 7;
+        let quart_biome = |q: [i32; 3]| (q[0] + q[2] + q[1] / 3).rem_euclid(4) as u32;
+        let mut baked = bake_block_biomes(pos, 0, 32, seed, quart_biome).unwrap();
+        let zoom = BiomeZoom::new(seed);
+        let expected =
+            |x: i32, y: i32, z: i32| quart_biome(zoom.quart_at_block(BlockPos::new(x, y, z)));
         baked.set([33, 20, 150], 9);
         for si in 0..2 {
             let values: Vec<u32> = baked.section(si).unwrap().copied().collect();
             for (i, value) in values.iter().enumerate() {
-                let (x, z, y) = (i & 15, (i >> 4) & 15, i >> 8);
-                let block = [
-                    pos.x * 16 + x as i32,
-                    si as i32 * 16 + y as i32,
-                    pos.z * 16 + z as i32,
-                ];
-                assert_eq!(value, baked.biome(block));
+                let (x, z, y) = (
+                    pos.x * 16 + (i & 15) as i32,
+                    pos.z * 16 + ((i >> 4) & 15) as i32,
+                    si as i32 * 16 + (i >> 8) as i32,
+                );
+                let want = if [x, y, z] == [33, 20, 150] {
+                    9
+                } else {
+                    expected(x, y, z)
+                };
+                assert_eq!(*value, want, "section {si} index {i}");
             }
         }
-        assert_eq!(*baked.biome([33, 20, 150]), 9);
         assert_eq!(baked.uniform_section(1), None);
+    }
+
+    #[test]
+    fn from_dense_keeps_every_value_at_the_palette_limit() {
+        for distinct in [1usize, 2, 256, 257, 4096] {
+            let dense: Box<[u32; 4096]> =
+                Box::new(std::array::from_fn(|i| (i * 7 % distinct) as u32 + 1000));
+            let section = BlockBiomeSection::from_dense(dense.clone());
+            match (distinct, &section) {
+                (1, BlockBiomeSection::Uniform(_)) => {}
+                (2 | 256, BlockBiomeSection::Paletted(..)) => {}
+                (257 | 4096, BlockBiomeSection::Dense(_)) => {}
+                _ => panic!("{distinct} distinct values stored as {section:?}"),
+            }
+            for i in 0..4096 {
+                assert_eq!(*section.get(i), dense[i], "{distinct} distinct, index {i}");
+            }
+        }
     }
 
     #[test]
