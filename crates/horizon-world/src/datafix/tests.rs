@@ -685,3 +685,45 @@ fn uuid_strings_follow_java_from_string_on_both_datafix_paths() {
         Some((0x0000_0001_0001_0001, 0x0001_0000_0000_0001)),
     );
 }
+
+#[test]
+fn legacy_entities_follow_the_26_4_fixers() {
+    // Expected values read from vanilla 26.4's EntityCatSplitFix, EntityZombieVillagerTypeFix and
+    // ParticleUnflatteningFix (the 26.3 versions dropped Trusting, started zombie types at the profession
+    // and kept an upper-case particle id without its namespace).
+    let upgrade = |old, s: &str| Tag::Compound(upgrade_entity(old, compound(snbt(s))).unwrap());
+    let ocelot = upgrade(
+        1343,
+        "{id: \"minecraft:ocelot\", CatType: 0, OwnerUUID: \"x\"}",
+    );
+    assert_eq!(ocelot.get("Trusting"), Some(&Tag::Byte(1)));
+    let wild = upgrade(1343, "{id: \"minecraft:ocelot\", CatType: 0}");
+    assert!(wild.get("Trusting").is_none());
+
+    let zombie = upgrade(
+        184,
+        "{id: \"Zombie\", IsVillager: 1b, VillagerProfession: 2}",
+    );
+    assert_eq!(
+        zombie.get("id"),
+        Some(&snbt("\"minecraft:zombie_villager\""))
+    );
+    assert_eq!(
+        text(zombie.get("VillagerData").and_then(|d| d.get("profession"))).as_deref(),
+        Some("minecraft:cleric")
+    );
+    let invalid = upgrade(
+        184,
+        "{id: \"Zombie\", IsVillager: 1b, VillagerProfession: 9}",
+    );
+    assert_eq!(invalid.get("id"), Some(&snbt("\"minecraft:zombie\"")));
+
+    let cloud = upgrade(
+        1343,
+        "{id: \"minecraft:area_effect_cloud\", Particle: \"mobSpell\"}",
+    );
+    assert_eq!(
+        text(cloud.get("custom_particle").and_then(|p| p.get("type"))).as_deref(),
+        Some("minecraft:mobSpell")
+    );
+}
