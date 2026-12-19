@@ -113,6 +113,12 @@ impl ServerVersion {
         Self::V1_20_2,
     ];
 
+    /// Whether this server or client lays its packets out as the pinned version does (26.4 and 26.4.1 differ
+    /// only in the game-rule packet): nothing above the id table and `translate::v26_4` applies to it.
+    pub fn is_pinned_layout(self) -> bool {
+        matches!(self, Self::Current | Self::V26_4)
+    }
+
     /// Whether this is `other` or an older release: the translation steps from `other` up apply.
     pub fn at_most(self, other: Self) -> bool {
         let age = |v: Self| Self::ALL.iter().position(|&a| a == v).unwrap_or(0);
