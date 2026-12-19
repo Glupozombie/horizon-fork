@@ -4493,9 +4493,13 @@ impl SaveDir {
             return;
         };
         for (index, section) in chunk.sections.iter_mut().enumerate() {
-            if let Some(baked_section) = baked.section(index) {
+            if let Some(id) = baked.uniform_section(index) {
                 Arc::make_mut(section).biomes =
-                    PalettedContainer::from_values(BLOCK_BIOME_STRATEGY, baked_section);
+                    PalettedContainer::new(BLOCK_BIOME_STRATEGY, *id);
+            } else if let Some(baked_section) = baked.section(index) {
+                let values: Vec<u32> = baked_section.copied().collect();
+                Arc::make_mut(section).biomes =
+                    PalettedContainer::from_values(BLOCK_BIOME_STRATEGY, &values);
             }
         }
     }
