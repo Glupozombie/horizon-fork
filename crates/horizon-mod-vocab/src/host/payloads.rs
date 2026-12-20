@@ -40,7 +40,7 @@ pub trait PayloadsBackendMut {
         &mut self,
         player: PlayerRef,
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Result<PayloadAccepted, PayloadSendError>;
+    ) -> Result<PayloadAccepted, BundleSendError>;
 }
 
 /// Server group payload sends, used by [`ToClient`] and [`PayloadBundle`]'s group-send helpers
@@ -68,7 +68,7 @@ pub trait PayloadsServerHost {
         &mut self,
         players: &[PlayerRef],
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Vec<Result<PayloadAccepted, PayloadSendError>>;
+    ) -> Vec<Result<PayloadAccepted, BundleSendError>>;
 }
 
 /// Client connection sends, available during configuration as well as play.

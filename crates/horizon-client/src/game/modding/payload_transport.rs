@@ -4,7 +4,7 @@ use horizon_client::raw_payloads::{Body, Endpoint, Incoming, Prepared, Side, con
 use horizon_protocol::payload_negotiation::Phase;
 use mod_api::{
     HandlerThread, IPayloadContext, PayloadAccepted, PayloadBytes, PayloadContextError,
-    PayloadDirection, PayloadId, PayloadProtocol, PayloadSendError, PayloadWork, PayloadWorkStatus,
+    BundleSendError, PayloadDirection, PayloadId, PayloadProtocol, PayloadSendError, PayloadWork, PayloadWorkStatus,
     PlayerRef, Text,
 };
 use std::sync::Arc;
@@ -94,9 +94,9 @@ impl Game<'_> {
         &mut self,
         player: PlayerRef,
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Result<PayloadAccepted, PayloadSendError> {
+    ) -> Result<PayloadAccepted, BundleSendError> {
         if payloads.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
-            return Err(PayloadSendError::BundleTooLarge {
+            return Err(BundleSendError::TooLarge {
                 count: payloads.len() as u64,
                 limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
             });
@@ -139,7 +139,7 @@ impl Game<'_> {
         &mut self,
         players: &[PlayerRef],
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Vec<Result<PayloadAccepted, PayloadSendError>> {
+    ) -> Vec<Result<PayloadAccepted, BundleSendError>> {
         players
             .iter()
             .map(|&player| self.player_send_bundled_payloads(player, payloads))

@@ -1,5 +1,5 @@
 use crate::{
-    ChunkRef, ConnectionType, DimensionKey, EntityRef, Host, IPayloadContext, LevelRef,
+    BundleSendError,    ChunkRef, ConnectionType, DimensionKey, EntityRef, Host, IPayloadContext, LevelRef,
     PAYLOAD_BUNDLE_LIMIT, PayloadAccepted, PayloadBundle, PayloadBytes, PayloadCodec, PayloadId,
     PayloadSendError, PayloadToken, PlayerRef, Players, Registrar, ServerHost, VarInt, WorldEpoch,
     parts::PartRegistrar,
@@ -98,7 +98,7 @@ impl PayloadsBackendMut for BundleHost {
         &mut self,
         player: PlayerRef,
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Result<PayloadAccepted, PayloadSendError> {
+    ) -> Result<PayloadAccepted, BundleSendError> {
         self.sent.push((vec![player], payloads.to_vec()));
         Ok(PayloadAccepted::Queued)
     }
@@ -117,7 +117,7 @@ impl PayloadsServerHost for BundleHost {
         &mut self,
         players: &[PlayerRef],
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Vec<Result<PayloadAccepted, PayloadSendError>> {
+    ) -> Vec<Result<PayloadAccepted, BundleSendError>> {
         self.sent.push((players.to_vec(), payloads.to_vec()));
         vec![Ok(PayloadAccepted::Queued); players.len()]
     }
@@ -222,7 +222,7 @@ fn payload_bundle_reuses_across_all_targets_and_checks_limits_and_tokens() {
     }
     assert_eq!(
         huge.send(&mut host, p1),
-        Err(PayloadSendError::BundleTooLarge {
+        Err(BundleSendError::TooLarge {
             count: (PAYLOAD_BUNDLE_LIMIT + 1) as u64,
             limit: PAYLOAD_BUNDLE_LIMIT as u64,
         })
@@ -238,8 +238,8 @@ fn payload_bundle_reuses_across_all_targets_and_checks_limits_and_tokens() {
     stale_bundle.push(&stale, &Ping { n: VarInt(1) }).unwrap();
     assert_eq!(
         stale_bundle.send(&mut host, p1),
-        Err(PayloadSendError::StaleToken(PayloadId(
-            "bundle_test:ping".into()
+        Err(BundleSendError::Send(PayloadSendError::StaleToken(
+            PayloadId("bundle_test:ping".into())
         )))
     );
 }

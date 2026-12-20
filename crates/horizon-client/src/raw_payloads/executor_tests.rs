@@ -346,7 +346,9 @@ fn prepare_bundle_is_atomic_and_enforces_limits_and_protocol() {
             );
             assert!(matches!(
                 endpoint.prepare_bundle(&cfg_epoch, &[(id.clone(), PayloadBytes(vec![1]))]),
-                Err(mod_api::PayloadSendError::WrongProtocol(_))
+                Err(mod_api::BundleSendError::Send(
+                    mod_api::PayloadSendError::WrongProtocol(_)
+                ))
             ));
 
             transport.finish_configuration().unwrap();
@@ -357,7 +359,7 @@ fn prepare_bundle_is_atomic_and_enforces_limits_and_protocol() {
                 vec![(id.clone(), PayloadBytes(Vec::new())); mod_api::PAYLOAD_BUNDLE_LIMIT + 1];
             assert_eq!(
                 endpoint.prepare_bundle(&play_epoch, &too_many).err(),
-                Some(mod_api::PayloadSendError::BundleTooLarge {
+                Some(mod_api::BundleSendError::TooLarge {
                     count: (mod_api::PAYLOAD_BUNDLE_LIMIT + 1) as u64,
                     limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
                 })
@@ -377,7 +379,9 @@ fn prepare_bundle_is_atomic_and_enforces_limits_and_protocol() {
                         ],
                     )
                     .err(),
-                Some(mod_api::PayloadSendError::UnknownPayload(bad))
+                Some(mod_api::BundleSendError::Send(
+                    mod_api::PayloadSendError::UnknownPayload(bad)
+                ))
             );
             assert_eq!(sender.pending.load(Ordering::Relaxed), 0);
             assert!(out().is_empty());

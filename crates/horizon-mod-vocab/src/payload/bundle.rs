@@ -1,7 +1,7 @@
 //! Reusable clientbound play payload bundles sent atomically inside one vanilla
 //! `BundleDelimiter` pair.
 use super::{
-    PAYLOAD_BUNDLE_LIMIT, PayloadAccepted, PayloadBytes, PayloadDirection, PayloadId,
+    BundleSendError,    PAYLOAD_BUNDLE_LIMIT, PayloadAccepted, PayloadBytes, PayloadDirection, PayloadId,
     PayloadSendError, PayloadToken, ToClient,
 };
 use crate::{ChunkRef, EntityRef, LevelRef, PayloadCodec, PlayerRef, ServerHost};
@@ -54,7 +54,7 @@ impl PayloadBundle {
         &mut self,
         token: &ToClient<T>,
         value: &T,
-    ) -> Result<&mut Self, PayloadSendError> {
+    ) -> Result<&mut Self, BundleSendError> {
         let claim = token.token();
         claim.claims(token.value_schema(), PayloadDirection::ToClient)?;
         let body = claim.body(value)?;
@@ -69,9 +69,9 @@ impl PayloadBundle {
         self
     }
 
-    fn check_ready(&self, host: &dyn ServerHost) -> Result<(), PayloadSendError> {
+    fn check_ready(&self, host: &dyn ServerHost) -> Result<(), BundleSendError> {
         if self.entries.len() > PAYLOAD_BUNDLE_LIMIT {
-            return Err(PayloadSendError::BundleTooLarge {
+            return Err(BundleSendError::TooLarge {
                 count: self.entries.len() as u64,
                 limit: PAYLOAD_BUNDLE_LIMIT as u64,
             });
@@ -86,7 +86,7 @@ impl PayloadBundle {
         &self,
         host: &mut dyn ServerHost,
         players: Vec<PlayerRef>,
-    ) -> Vec<(PlayerRef, Result<PayloadAccepted, PayloadSendError>)> {
+    ) -> Vec<(PlayerRef, Result<PayloadAccepted, BundleSendError>)> {
         if players.is_empty() {
             return Vec::new();
         }
@@ -99,7 +99,7 @@ impl PayloadBundle {
         &self,
         host: &mut dyn ServerHost,
         player: PlayerRef,
-    ) -> Result<PayloadAccepted, PayloadSendError> {
+    ) -> Result<PayloadAccepted, BundleSendError> {
         self.check_ready(host)?;
         player.send_bundled_payloads(host, &self.entries)
     }
@@ -108,7 +108,7 @@ impl PayloadBundle {
     pub fn send_to_all(
         &self,
         host: &mut dyn ServerHost,
-    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, PayloadSendError>)>, PayloadSendError> {
+    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, BundleSendError>)>, BundleSendError> {
         self.check_ready(host)?;
         let players = host.players().server_players();
         Ok(self.send_group(host, players))
@@ -119,7 +119,7 @@ impl PayloadBundle {
         &self,
         host: &mut dyn ServerHost,
         level: LevelRef,
-    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, PayloadSendError>)>, PayloadSendError> {
+    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, BundleSendError>)>, BundleSendError> {
         self.check_ready(host)?;
         let players = level
             .online_players(host)
@@ -136,7 +136,7 @@ impl PayloadBundle {
         center: [f64; 3],
         radius: f64,
         exclude: Option<PlayerRef>,
-    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, PayloadSendError>)>, PayloadSendError> {
+    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, BundleSendError>)>, BundleSendError> {
         self.check_ready(host)?;
         let online = level
             .online_players(host)
@@ -165,7 +165,7 @@ impl PayloadBundle {
         &self,
         host: &mut dyn ServerHost,
         chunk: ChunkRef,
-    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, PayloadSendError>)>, PayloadSendError> {
+    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, BundleSendError>)>, BundleSendError> {
         self.check_ready(host)?;
         let players = chunk.watchers(host).ok_or(PayloadSendError::StaleEpoch)?;
         Ok(self.send_group(host, players))
@@ -176,7 +176,7 @@ impl PayloadBundle {
         &self,
         host: &mut dyn ServerHost,
         entity: EntityRef,
-    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, PayloadSendError>)>, PayloadSendError> {
+    ) -> Result<Vec<(PlayerRef, Result<PayloadAccepted, BundleSendError>)>, BundleSendError> {
         self.check_ready(host)?;
         let players = entity.trackers(host).ok_or(PayloadSendError::StaleEpoch)?;
         Ok(self.send_group(host, players))

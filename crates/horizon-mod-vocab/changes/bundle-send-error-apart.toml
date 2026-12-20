@@ -1,0 +1,8 @@
+ids = [
+    "type:BundleSendError",
+    "method:prelude::PayloadsBackendMut::player_send_bundled_payloads",
+    "method:prelude::PayloadsServerHost::players_send_bundled_payloads",
+    "handle:PlayerRef::send_bundled_payloads",
+]
+why = "Payload bundles report refusals through their own BundleSendError (a single send's PayloadSendError, TooLarge or DroppableInBundle). PayloadSendError goes back to the variants it had before bundles, so a mod that matches it exhaustively and was made for an earlier build fits again."
+migrate = "Match BundleSendError instead of PayloadSendError on the result of PayloadBundle sends and PlayerRef::send_bundled_payloads: BundleSendError::Send(error) holds what PayloadSendError held, BundleSendError::TooLarge replaces PayloadSendError::BundleTooLarge and BundleSendError::DroppableInBundle replaces PayloadSendError::DroppableInBundle."

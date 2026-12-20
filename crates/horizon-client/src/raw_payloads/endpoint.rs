@@ -5,7 +5,9 @@ use crate::{
     net::{Event, PreparedPayload, queued_writer::QueuedWriter},
 };
 use horizon_protocol::{connection::Framing, frame, payload_negotiation::Phase};
-use mod_api::{PayloadBytes, PayloadFrameStage, PayloadId, PayloadSendError, Text};
+use mod_api::{
+    BundleSendError, PayloadBytes, PayloadFrameStage, PayloadId, PayloadSendError, Text,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -194,15 +196,15 @@ impl Endpoint {
         &self,
         epoch: &Arc<Epoch>,
         payloads: &[(PayloadId, PayloadBytes)],
-    ) -> Result<Prepared, PayloadSendError> {
+    ) -> Result<Prepared, BundleSendError> {
         if payloads.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
-            return Err(PayloadSendError::BundleTooLarge {
+            return Err(BundleSendError::TooLarge {
                 count: payloads.len() as u64,
                 limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
             });
         }
         if !epoch.active() {
-            return Err(PayloadSendError::StaleEpoch);
+            return Err(PayloadSendError::StaleEpoch.into());
         }
         let first_id = || {
             payloads
@@ -211,10 +213,10 @@ impl Endpoint {
                 .unwrap_or_else(|| PayloadId(String::new()))
         };
         if epoch.phase != Phase::Play {
-            return Err(PayloadSendError::WrongProtocol(first_id()));
+            return Err(PayloadSendError::WrongProtocol(first_id()).into());
         }
         let Target::Server(sender) = &self.0 else {
-            return Err(PayloadSendError::WrongDirection(first_id()));
+            return Err(PayloadSendError::WrongDirection(first_id()).into());
         };
         let framing = sender.payload_framing();
         let capacity = sender.payload_capacity();
@@ -227,14 +229,15 @@ impl Endpoint {
                     id: id.clone(),
                     size: bytes.0.len() as u64,
                     limit: raw_limit as u64,
-                });
+                }
+                .into());
             }
             let len = encoded_len(Phase::Play, Side::Server, id, bytes.0.len());
             preflight(framing, capacity, len, id)?;
             total_len = total_len.saturating_add(len);
         }
         if total_len > capacity {
-            return Err(PayloadSendError::Backpressure);
+            return Err(PayloadSendError::Backpressure.into());
         }
         let mut bodies = Vec::with_capacity(payloads.len());
         for (id, bytes) in payloads {
@@ -243,10 +246,13 @@ impl Endpoint {
                     horizon_protocol::State::Play,
                     encode(Phase::Play, Side::Server, id, bytes.clone()),
                 )
-                .ok_or_else(|| PayloadSendError::DroppableInBundle(id.clone()))?;
+                .ok_or_else(|| BundleSendError::DroppableInBundle(id.clone()))?;
             bodies.push((body, id.clone()));
         }
-        sender.prepare_bundle(bodies).map(Prepared::ServerBundle)
+        sender
+            .prepare_bundle(bodies)
+            .map(Prepared::ServerBundle)
+            .map_err(BundleSendError::from)
     }
     /// A failure closes this physical connection only; a client reason joins its ordered events.
     pub fn disconnect(&self, reason: Text) {

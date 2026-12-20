@@ -182,9 +182,26 @@ pub enum PayloadSendError {
     /// declaration, direction and value type it claims: forged, from another load, of another
     /// type, or its owner is off. Nothing is sent.
     StaleToken(PayloadId),
-    /// A payload bundle exceeds vanilla's per-bundle packet limit
-    /// (`BundlerInfo.BUNDLE_SIZE_LIMIT`, [`PAYLOAD_BUNDLE_LIMIT`]). Nothing is sent.
-    BundleTooLarge {
+}
+
+impl crate::NoBackend for PayloadSendError {
+    fn no_backend() -> Self {
+        Self::Disconnected
+    }
+}
+
+/// Why a payload bundle was refused. Nothing is sent.
+///
+/// Kept apart from [`PayloadSendError`] so that enum keeps the shape mods built before bundles
+/// were added match against.
+#[derive(Clone, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+// exhaustive: a bundle is refused for its own limits or for any refusal a single send has.
+pub enum BundleSendError {
+    /// The same refusal a single send gives, such as an unknown channel or backpressure.
+    Send(PayloadSendError),
+    /// The bundle exceeds vanilla's per-bundle packet limit (`BundlerInfo.BUNDLE_SIZE_LIMIT`,
+    /// [`PAYLOAD_BUNDLE_LIMIT`]).
+    TooLarge {
         /// Number of payloads in the bundle.
         count: u64,
         /// Inclusive vanilla limit.
@@ -194,9 +211,15 @@ pub enum PayloadSendError {
     DroppableInBundle(PayloadId),
 }
 
-impl crate::NoBackend for PayloadSendError {
+impl From<PayloadSendError> for BundleSendError {
+    fn from(error: PayloadSendError) -> Self {
+        Self::Send(error)
+    }
+}
+
+impl crate::NoBackend for BundleSendError {
     fn no_backend() -> Self {
-        Self::Disconnected
+        Self::Send(PayloadSendError::Disconnected)
     }
 }
 

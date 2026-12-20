@@ -92,7 +92,7 @@ pair so the client handles them in order without interleaving:
 - **Direct raw host calls:** `PlayerRef::send_bundled_payloads(host, &entries)` and
   `ServerHost::players_send_bundled_payloads(&players, &entries)`.
 - **Limits and atomicity:** If the target protocol would drop a packet, the whole bundle is refused with `DroppableInBundle`. Empty bundles are allowed and emit an empty vanilla bundle. Bundles
-  with more than `PAYLOAD_BUNDLE_LIMIT` (4,096) entries fail with `PayloadSendError::BundleTooLarge`.
+  with more than `PAYLOAD_BUNDLE_LIMIT` (4,096) entries fail with `BundleSendError::TooLarge`.
   Every entry's token, declaration, negotiation, direction, size, and framing checks run before any
   budget is reserved; a bundle is never sent in part, and aborting the root transaction publishes
   nothing.
