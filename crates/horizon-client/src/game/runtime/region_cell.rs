@@ -73,6 +73,10 @@ pub(super) enum Fault {
 pub(super) struct RegionCell {
     state: Mutex<CellState>,
     wake: Condvar,
+    /// A worker waiting for its next tick has a different wake condition from
+    /// one waiting for the server to return its game. The server can borrow
+    /// and return a parked game every turn without changing that deadline.
+    deadline: Condvar,
     /// The watchdog let the region go: whatever its game still does is never saved (`Game::region_abandoned`).
     pub(super) abandoned: Arc<AtomicBool>,
     /// The last save round this region completed (`Game::regions.saves.saved`), readable lock-free
@@ -146,8 +150,8 @@ impl RegionCell {
     /// Work for the region's next tick, run on its thread before the tick's own (or by the server's thread when it
     /// takes the game home first: [`RegionCell::run_inbox`]).
     pub(super) fn post(&self, work: impl for<'a, 'b> FnOnce(&'a mut Game<'b>) + Send + 'static) {
+        // The inbox is drained at the next tick or handoff, never on arrival.
         self.lock().inbox.push(Box::new(work));
-        self.wake.notify_all();
     }
 
     /// The work left for the region, run on its game `w` now that the server's thread holds it.
@@ -298,6 +302,7 @@ impl RegionCell {
                     st.failed = Some("a parked region task panicked during save-all flush".to_owned());
                     st.game = Some(w);
                     drop(st);
+                    self.deadline.notify_one();
                     self.wake.notify_all();
                     return SaveWait::Gone;
                 }
@@ -328,6 +333,7 @@ impl RegionCell {
     /// The server's thread let the region go: its thread ends after the tick it is in, if any.
     pub(super) fn retire(&self) {
         self.lock().retired = true;
+        self.deadline.notify_one();
         self.wake.notify_all();
     }
 
@@ -335,6 +341,7 @@ impl RegionCell {
     /// save) and wakes any waiters.
     pub(super) fn mark_failed(&self, reason: String) {
         self.lock().failed = Some(reason);
+        self.deadline.notify_one();
         self.wake.notify_all();
     }
 
@@ -409,7 +416,7 @@ impl RegionCell {
                         match st.next {
                             Some(at) if at > now => {
                                 st = self
-                                    .wake
+                                    .deadline
                                     .wait_timeout(st, (at - now).min(horizon_threads::RELEASE_POLL))
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .0;
