@@ -1,8 +1,27 @@
 ids = [
     "type:BundleSendError",
+    "type:PayloadSendError",
+    "type:PayloadSendError.BundleTooLarge",
+    "type:PayloadSendError.DroppableInBundle",
+    "call:BackendMut::player_send_bundled_payloads",
+    "call:BackendMut::player_send_payload",
+    "call:ClientHost::queue_payload_to_server",
+    "call:ClientHost::send_payload_to_server",
+    "call:Host::check_payload_token",
+    "call:ServerHost::players_send_bundled_payloads",
+    "call:ServerHost::send_payload_to_players",
+    "method:IPayloadContext::check_payload_token",
+    "method:IPayloadContext::reply",
     "method:prelude::PayloadsBackendMut::player_send_bundled_payloads",
     "method:prelude::PayloadsServerHost::players_send_bundled_payloads",
+    "handle:PayloadBundle::push",
+    "handle:PayloadBundle::send",
+    "handle:PayloadBundle::send_in_level",
+    "handle:PayloadBundle::send_near",
+    "handle:PayloadBundle::send_to_all",
+    "handle:PayloadBundle::send_tracking_chunk",
+    "handle:PayloadBundle::send_tracking_entity",
     "handle:PlayerRef::send_bundled_payloads",
 ]
-why = "Payload bundles report refusals through their own BundleSendError (a single send's PayloadSendError, TooLarge or DroppableInBundle). PayloadSendError goes back to the variants it had before bundles, so a mod that matches it exhaustively and was made for an earlier build fits again."
-migrate = "Match BundleSendError instead of PayloadSendError on the result of PayloadBundle sends and PlayerRef::send_bundled_payloads: BundleSendError::Send(error) holds what PayloadSendError held, BundleSendError::TooLarge replaces PayloadSendError::BundleTooLarge and BundleSendError::DroppableInBundle replaces PayloadSendError::DroppableInBundle."
+why = "Payload bundles report refusals through their own BundleSendError (a single send's PayloadSendError, TooLarge or DroppableInBundle). PayloadSendError goes back to the variants it had before bundles, so a mod made for an earlier build that matches it exhaustively fits again. Against the build that added bundles this is breaking: the variants leave PayloadSendError, so every call that reaches it has a new wire layout and wasm mods built since then are refused until rebuilt."
+migrate = "Match BundleSendError instead of PayloadSendError on the result of PayloadBundle sends and PlayerRef::send_bundled_payloads: BundleSendError::Send(error) holds what PayloadSendError held, BundleSendError::TooLarge replaces PayloadSendError::BundleTooLarge and BundleSendError::DroppableInBundle replaces PayloadSendError::DroppableInBundle. Rebuild wasm mods against this SDK."
