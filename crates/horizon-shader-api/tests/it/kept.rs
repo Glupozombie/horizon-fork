@@ -247,19 +247,19 @@ fn counts_and_memory_are_bounded() {
             .collect::<String>()
     };
     let small = "buffer = 4\nelement = \"u32\"";
-    parse(&many(8, small)).unwrap();
+    parse(&many(32, small)).unwrap();
     refused(
-        &many(9, small),
-        "9 [[resource]] entries; a pack may declare 8",
+        &many(33, small),
+        "33 [[resource]] entries; a pack may declare 32",
     );
-    // Two 16 MiB caches fit, and nothing more.
-    let half = "buffer = 16777216\nelement = \"vec4<u32>\"";
+    // Two 128 MiB caches fit, and nothing more.
+    let half = "buffer = 134217728\nelement = \"vec4<u32>\"";
     parse(&many(2, half)).unwrap();
     refused(
         &format!("{}{}", many(2, half), resource("more", small)),
-        "buffers take 33554436 bytes",
+        "buffers take 268435460 bytes; a pack may keep 268435456",
     );
-    // 32 MiB of fixed textures, both versions counted, as buffers. What 1 MiB took still passes
+    // 32 MiB of fixed textures, both versions counted. What 1 MiB took still passes
     // (two 128² of 16-byte texels), and so do a 512² trail or height map, a 1024² `rgba16float`
     // (16 MiB) and two of those, but not a texel more.
     for format in ["rgba32float", "rgba32uint"] {
@@ -394,14 +394,26 @@ fn what_four_targets_took_still_passes() {
 }
 
 /// 16 outputs at most, the bindings below the scene's, whatever they take: 17 at 0.25 are
-/// 17/16 of a texture. (Today the 12 post passes allow 11.)
+/// 17/16 of a texture.
 #[test]
 fn post_outputs_are_at_most_sixteen() {
-    let e = parse(&outputs(&[Some(0.25); 16])).unwrap_err();
-    assert!(e.contains("post passes; a pack may chain 12"), "{e}");
+    parse(&outputs(&[Some(0.25); 16])).unwrap();
     refused(
         &outputs(&[Some(0.25); 17]),
         "17 [[post]] outputs; a pack may write 16",
+    );
+}
+
+/// A pack may chain 40 post passes: a traced GI chain (bloom, AO, ReSTIR, a temporal denoise,
+/// light probes and bounced light, each with its kept copy) takes about 32.
+#[test]
+fn a_pack_chains_forty_post_passes() {
+    let pass = |i: usize| format!("[[post]]\nfile = \"p{i}.wgsl\"\n");
+    // `parse` adds the pass that draws the picture.
+    parse(&(0..39).map(pass).collect::<String>()).unwrap();
+    refused(
+        &(0..40).map(pass).collect::<String>(),
+        "41 post passes; a pack may chain 40",
     );
 }
 

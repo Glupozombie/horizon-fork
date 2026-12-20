@@ -54,7 +54,7 @@ impl Launcher {
             .children(
                 self.client_error
                     .clone()
-                    .map(|error| play_notice(error).mt(px(12.))),
+                    .map(|error| play_notice(error, &self.theme).mt(px(12.))),
             )
     }
 
@@ -349,17 +349,16 @@ impl Launcher {
             mod_state,
             Some(native_status::State::NotBuilt | native_status::State::Outdated)
         );
+        let waiting_for_update = stable && update.is_some() && self.stable_update_waits();
         let busy: Option<(SharedString, Option<f32>)> =
             match (installing, self.preparing, is_selected_starting) {
                 (Some(p), _, _) => Some((tr("Updating").into(), Some(p))),
                 (_, _, _) if own.is_some() => Some((tr("Installing").into(), own.flatten())),
                 // A Stable update never replaces another download: it waits, and says so.
-                _ if stable && update.is_some() && self.stable_update_waits() => {
-                    Some((tr("Waiting for another download").into(), None))
-                }
+                _ if waiting_for_update => Some((tr("Waiting for another download").into(), None)),
                 (_, true, _) => Some((
                     tr("Preparing").into(),
-                    horizon_launcher::mojang::progress().map(|(d, n)| d as f32 / n.max(1) as f32),
+                    home::download_progress().map(|(d, n)| d as f32 / n.max(1) as f32),
                 )),
                 (_, _, true) => Some((
                     self.play_step
@@ -442,11 +441,20 @@ impl Launcher {
         let stop_pre_launch = (is_selected_starting || (other_is_starting && other_without_home))
             && self.pre_launch_stoppable();
         let stop_other = other_is_running && other_without_home && busy.is_none();
-        let more = if building || stop_pre_launch || stop_other {
+        let prepare_stop = prepare_stop(
+            self.prepare_job.is_some(),
+            installing,
+            own,
+            waiting_for_update || building || stop_pre_launch,
+        );
+        let stop_prepare = prepare_stop == Some(PrepareStop::Inline);
+        let more = if building || stop_pre_launch || stop_other || stop_prepare {
             side("play-cancel")
                 .child(ui::icon("stop", 18., white(ink::FULL)))
                 .tooltip(ui::tip(if building {
                     tr("Stop the build")
+                } else if stop_prepare {
+                    tr("Cancel preparation")
                 } else {
                     tr("Stop")
                 }))
@@ -457,10 +465,12 @@ impl Launcher {
                         if !this.native_stopping {
                             this.stop_native_build();
                         }
+                    } else if stop_prepare {
+                        this.cancel_preparation();
                     } else if stop_pre_launch {
                         this.stop_pre_launch();
-                    } else if let Some(client) = &this.client {
-                        client.kill();
+                    } else {
+                        this.stop_client();
                     }
                     cx.notify();
                 }))
@@ -499,7 +509,6 @@ impl Launcher {
                 .child(label)
         };
         let busy_none = busy.is_none();
-        let passive_other = busy_none && other_game.is_some();
         let group = match busy {
             Some((label, progress)) => base
                 .bg(accent.opacity(0.35))
@@ -513,7 +522,7 @@ impl Launcher {
                         .bg(accent),
                 )
                 .child(
-                    div()
+                    ui::tabular(div())
                         .relative()
                         .flex()
                         .flex_1()
@@ -581,7 +590,7 @@ impl Launcher {
                 } else {
                     (ready, owner)
                 };
-                let press = play_press(ready, owner, false);
+                let press = play_press(ready, owner, self.pending_build_import.is_some());
                 let build_first =
                     needs_build && update.is_none() && matches!(press, PlayPress::Play);
                 let (label, icon) = match &update {
@@ -659,11 +668,9 @@ impl Launcher {
             .when(primary, |d| {
                 d.hover(|s| s.opacity(0.9)).active(|s| s.opacity(0.82))
             });
-        let (group, more) = if passive_other {
-            (group, keyboard(more, &t))
-        } else {
-            (keyboard(group, &t), more)
-        };
+        // Play and its menu are each pressed on their own, so each takes the focus; the group,
+        // which presses nothing, doesn't.
+        let more = keyboard(more, &t);
         let wrap = div()
             .relative()
             .flex()
@@ -671,6 +678,21 @@ impl Launcher {
             .gap(px(8.))
             .child(group)
             .child(more);
+        // Don't attach the preparation's Stop to an unrelated download's
+        // progress, or replace a build's own Stop.
+        if prepare_stop == Some(PrepareStop::Separate) {
+            let cancel = hero_button("cancel-prepare", "stop", tr("Cancel preparation").into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.cancel_preparation();
+                    cx.notify();
+                }));
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(wrap)
+                .child(keyboard(cancel, &t));
+        }
         wrap
     }
 
@@ -690,7 +712,8 @@ impl Launcher {
     }
 }
 
-pub(super) fn play_notice(message: String) -> Div {
+pub(super) fn play_notice(message: String, t: &Theme) -> Div {
+    let copied = message.clone();
     crate::glass::plate(radius::PANEL)
         .flex()
         .flex_col()
@@ -709,6 +732,20 @@ pub(super) fn play_notice(message: String) -> Div {
                         .debug_selector(|| "home-play-notice-message".into())
                         .child(message),
                 ),
+        )
+        .child(
+            div().flex().child(
+                ui::button(
+                    notice_copy_id(&copied).into(),
+                    tr("Copy error").to_string().into(),
+                    crate::Kind::Ghost,
+                    t,
+                )
+                .debug_selector(|| "home-play-notice-copy".into())
+                .on_click(move |_, _, cx| {
+                    copy_to_clipboard(cx, gpui::ClipboardItem::new_string(copied.clone()));
+                }),
+            ),
         )
 }
 
@@ -777,6 +814,25 @@ fn since(ago: Duration, days: i64, date: &str) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrepareStop {
+    Inline,
+    Separate,
+}
+
+fn prepare_stop(
+    active: bool,
+    updating: Option<f32>,
+    installing: Option<Option<f32>>,
+    occupied: bool,
+) -> Option<PrepareStop> {
+    active.then_some(if updating.is_some() || installing.is_some() || occupied {
+        PrepareStop::Separate
+    } else {
+        PrepareStop::Inline
+    })
+}
+
 fn play_busy_caption(label: &str, progress: Option<f32>) -> String {
     match progress {
         Some(p) => format!("{label} {:.0}%", p * 100.),
@@ -801,6 +857,11 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().w(px(300.)).child(play_notice(
                     "Could not read the instance settings. Check the file permissions and retry saving your settings.".into(),
+                    &Theme::for_appearance(
+                        backend::Appearance::Dark,
+                        horizon_launcher::themes::Accent::VIOLET,
+                        gpui::WindowAppearance::Dark,
+                    ),
                 ))
             }
         }
@@ -809,6 +870,44 @@ mod tests {
         let message = window.debug_bounds("home-play-notice-message").unwrap();
         assert!(message.right() <= px(300.));
         assert!(message.size.height > px(20.), "the error wraps");
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    async fn play_notice_offers_a_copy_error_button(cx: &mut gpui::TestAppContext) {
+        struct ErrorNotice;
+
+        impl Render for ErrorNotice {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(300.)).child(play_notice(
+                    "Could not read the instance settings.".into(),
+                    &Theme::for_appearance(
+                        backend::Appearance::Dark,
+                        horizon_launcher::themes::Accent::VIOLET,
+                        gpui::WindowAppearance::Dark,
+                    ),
+                ))
+            }
+        }
+
+        let (_, window) = cx.add_window_view(|_, _| ErrorNotice);
+        let copy = window.debug_bounds("home-play-notice-copy").unwrap();
+        assert!(copy.size.width > px(0.) && copy.size.height > px(0.));
+    }
+
+    #[test]
+    fn an_unrelated_install_keeps_its_progress_and_prepare_gets_its_own_stop() {
+        use PrepareStop::{Inline, Separate};
+        for (update, install) in [
+            (Some(0.5), None),
+            (None, Some(None)),
+            (None, Some(Some(0.2))),
+        ] {
+            assert_eq!(prepare_stop(true, update, install, false), Some(Separate));
+            assert_eq!(prepare_stop(false, update, install, false), None);
+        }
+        assert_eq!(prepare_stop(true, None, None, true), Some(Separate));
+        assert_eq!(prepare_stop(true, None, None, false), Some(Inline));
     }
 
     #[test]

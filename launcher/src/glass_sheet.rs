@@ -524,13 +524,8 @@ impl Launcher {
                     .min_h_0()
                     .gap(px(16.))
                     .child(cats)
-                    .child(
-                        crate::glass::plate(radius::PANEL)
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(pane.relative()),
-                    ),
+                    // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
+                    .child(self.sheet_scroll.wrap(pane, &self.theme).flex_1().min_w_0()),
             )
             .child(foot)
             .with_animation(

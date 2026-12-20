@@ -45,6 +45,9 @@ pub fn keep_clear(w: f32, h: f32, home: bool) -> rain::Keep {
 #[derive(Clone, Default)]
 pub struct RowMenu {
     pub open: Option<(String, bool)>,
+    /// Where a press outside the open menu went down and whose menu it closed, so the
+    /// row that press lands on can tell a toggle from a move to that row.
+    pub closed_at: Option<(Point<Pixels>, String)>,
     /// Where each row was drawn last, by instance id: the menu opens beside its row.
     pub rows: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
 }
@@ -124,7 +127,10 @@ impl Launcher {
         let search_compact = true;
         // Near the window's smallest width (960) the page tabs need all the room: the player is
         // only a face and Sign in only its logo, each with a tooltip.
-        let tight = false;
+        let tight = crate::glass_smp::topbar_tight(
+            self.window_width,
+            self.official_smp_address().is_some(),
+        );
         // Horizon's mark and name: the clean look has no edition switch, Horizon is the edition.
         let mark = div()
             .id("topbar-home")
@@ -261,6 +267,42 @@ impl Launcher {
                 &t,
             )
         });
+        // Subtle Sponsor link in the top bar so it stays accessible without cluttering Versions.
+        let sponsor = (!self.links.sponsor.is_empty()).then(|| {
+            let url = self.links.sponsor.clone();
+            let sp_id = SharedString::from("topbar-sponsor");
+            keyboard(
+                track_hover(
+                    div()
+                        .id(sp_id.clone())
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(7.))
+                        .h(px(38.))
+                        .when(compact, |d| d.w(px(38.)))
+                        .when(!compact, |d| d.px(px(12.)))
+                        .rounded(px(radius::CONTROL))
+                        .bg(white(fill::ROW_HOVER))
+                        .cursor_pointer()
+                        .child(ui::hover_edge(&sp_id, radius::CONTROL, fill::HOVER, false))
+                        .child(ui::icon("favourite", 15., white(ink::SOFT)).relative())
+                        .when(!compact, |d| {
+                            d.child(
+                                ui::text(13.5, FontWeight::MEDIUM, ink::STRONG)
+                                    .relative()
+                                    .child(tr("Sponsor")),
+                            )
+                        })
+                        .when(compact, |d| d.tooltip(ui::tip(tr("Sponsor"))))
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                    sp_id,
+                ),
+                &t,
+            )
+        });
         // Search: the palette (⌘K or Ctrl+K anywhere), as a field-shaped button.
         let sid = SharedString::from("topbar-search");
         let key: &str = if cfg!(target_os = "macos") {
@@ -319,7 +361,7 @@ impl Launcher {
             ),
             &t,
         );
-        let _ = &t;
+        let smp_pill = self.glass_smp_topbar_pill(cx);
         // The build log isn't a top-bar button: it pushed the pages off the bar during a build.
         // It opens from the build card and from each mod's menu.
         div()
@@ -349,6 +391,8 @@ impl Launcher {
                     .justify_end()
                     .items_center()
                     .gap(px(8.))
+                    .children(smp_pill)
+                    .children(sponsor)
                     .child(search)
                     .child(self.topbar_settings(cx))
                     .child(account)
@@ -415,8 +459,9 @@ impl Launcher {
                 this.menu_closed_at = Some(event.position);
                 cx.notify();
             }));
-        for (i, (who, name, how)) in self.players().into_iter().enumerate() {
-            let chosen = Some(&who) == now.as_ref();
+        for (i, row) in self.players().into_iter().enumerate() {
+            let chosen = Some(&row.uuid) == now.as_ref();
+            let who = row.uuid;
             let id = SharedString::from(format!("account-pick-{i}"));
             menu = menu.child(keyboard(
                 track_hover(
@@ -454,9 +499,14 @@ impl Launcher {
                                 .child(
                                     ui::text(14., FontWeight::MEDIUM, ink::FULL)
                                         .truncate()
-                                        .child(name),
+                                        .child(row.name),
                                 )
-                                .child(ui::text(12., FontWeight::NORMAL, ink::FAINT).child(how)),
+                                .child(
+                                    ui::text(12., FontWeight::NORMAL, ink::FAINT)
+                                        .when(row.needs_sign_in, |d| d.text_color(ui::warn()))
+                                        .truncate()
+                                        .child(row.subtitle),
+                                ),
                         )
                         .when(chosen, |d| {
                             d.child(ui::icon("tick-02", 16., ui::color(soft)).relative())
@@ -549,7 +599,11 @@ impl Launcher {
             .id("row-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.row_menu.open = None;
+                this.row_menu.closed_at = this
+                    .row_menu
+                    .open
+                    .take()
+                    .map(|(owner, _)| (event.position, owner));
                 this.menu_closed_at = Some(event.position);
                 cx.notify();
             }))
