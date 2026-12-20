@@ -870,6 +870,12 @@ fn finish_search(index: &Index, query: &Query, found: Vec<&index::Project>) -> S
                 .is_none_or(|pin| {
                     crate::native_fit::fit(pin, plays) == crate::native_fit::Fit::Fits
                 }),
+            // The index lacks a wasm mod's imports, and the game refuses one built against
+            // calls it changed. A version carried over from the previous game is the one
+            // that may predate those changes, so only one built for this game fits.
+            _ if p.kind == index::Kind::Mod && query.filters.works_on && !query.everything => {
+                installable(index, p).is_none_or(|v| v.game == GAME)
+            }
             _ => true,
         })
         .filter_map(|p| {

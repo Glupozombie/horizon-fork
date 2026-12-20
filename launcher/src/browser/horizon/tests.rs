@@ -92,6 +92,16 @@ fn build_filter_checks_the_install_target_before_paging() {
 }
 
 #[test]
+fn build_filter_hides_wasm_mods_carried_over_from_the_previous_game() {
+    let mut index = sample();
+    index.projects[0].versions[0].game = "26.3".into();
+    let mut q = Query::new("", Kind::Mod);
+    assert!(search(&index, &q).iter().all(|p| p.id != "coords_hud"));
+    q.filters.works_on = false;
+    assert!(search(&index, &q).iter().any(|p| p.id == "coords_hud"));
+}
+
+#[test]
 fn unfiltered_shaders_show_their_api_without_allowing_an_incompatible_install() {
     with_game(&["0.2"], || {
         let mut index = sample();
