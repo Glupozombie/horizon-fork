@@ -183,7 +183,7 @@ impl Launcher {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .h(px(44.))
+                .h(px(40.))
                 .pl(px(8.))
                 .pr(px(12.))
                 .rounded(px(radius::ROW))
@@ -240,7 +240,7 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(44.))
+                    .h(px(40.))
                     .px(px(if tight { 14. } else { 16. }))
                     .rounded(px(radius::ROW))
                     .bg(white(fill::BUTTON))
@@ -330,7 +330,6 @@ impl Launcher {
             .h(px(64.))
             .pl(px(theme::PAGE_GUTTER - 6.))
             .pr(px(theme::PAGE_GUTTER - 8.))
-            .pt(px(4.))
             // Three columns: the mark, the pages in the middle of the window, the player's side.
             // The outer two share what is left equally, so the pages stay centred.
             .child(div().flex().flex_1().min_w_0().child(mark))

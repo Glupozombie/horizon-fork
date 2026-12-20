@@ -733,7 +733,7 @@ pub fn nav_tab(
                 .flex()
                 .flex_none()
                 .items_center()
-                .h(px(36.))
+                .h(px(40.))
                 .px(px(13.))
                 .rounded(px(radius::CONTROL))
                 .cursor_pointer()
