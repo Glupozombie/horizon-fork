@@ -288,14 +288,20 @@ pub struct LatticeSamples {
     values: Arc<[f32]>,
 }
 impl SamplerContext {
+    /// Lends `sample` a scratch buffer of `size` values. Their contents are
+    /// unspecified: the caller writes every value before it reads it.
     fn with_buffer<T>(
         &mut self,
         size: usize,
         sample: impl FnOnce(&mut Self, &mut [f32]) -> Result<T, SampleError>,
     ) -> Result<T, SampleError> {
         let mut buffer = self.scratch.pop().unwrap_or_default();
-        buffer.resize(size, 0.0);
-        let result = sample(self, &mut buffer);
+        // Never shortened: buffers of different sizes take turns at one depth,
+        // and growing a shortened one again would zero it again.
+        if buffer.len() < size {
+            buffer.resize(size, 0.0);
+        }
+        let result = sample(self, &mut buffer[..size]);
         self.scratch.push(buffer);
         result
     }
