@@ -164,7 +164,16 @@ fn run_launcher() {
             let _ = setup_window;
             // On a gamescope screen the window fits what its scale leaves (gamescope.rs);
             // elsewhere these are the sizes it always opened at.
-            let (window, least) = crate::gamescope::window_sizes();
+            let (mut window, least) = crate::gamescope::window_sizes();
+            // `HORIZON_LAUNCHER_SIZE=1190x700` opens the window at that size, to check a layout
+            // at a given width (never below the least size).
+            if let Some((w, h)) = std::env::var("HORIZON_LAUNCHER_SIZE")
+                .ok()
+                .and_then(|v| v.split_once('x').map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>())))
+                .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
+            {
+                window = (w.max(least.0), h.max(least.1));
+            }
             let bounds = Bounds::centered(None, size(px(window.0), px(window.1)), cx);
             cx.open_window(
                 WindowOptions {

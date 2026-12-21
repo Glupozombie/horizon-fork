@@ -122,9 +122,6 @@ impl Launcher {
     /// player.
     pub(super) fn glass_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let compact = false;
-        // The clean look: search is a quiet icon (Ctrl K opens it too).
-        let search_compact = true;
         // Near the window's smallest width (960) the page tabs need all the room: the player is
         // only a face and Sign in only its logo, each with a tooltip.
         let tight = crate::glass_smp::topbar_tight(
@@ -142,13 +139,11 @@ impl Launcher {
             .pr(px(10.))
             .cursor_pointer()
             .child(self.horizon_mark(26.))
-            .when(!compact, |d| {
-                d.child(
-                    ui::text(17., FontWeight::SEMIBOLD, ink::FULL)
-                        .font_family(horizon_theme::glass::DISPLAY_FONT)
-                        .child("Horizon"),
-                )
-            })
+            .child(
+                ui::text(17., FontWeight::SEMIBOLD, ink::FULL)
+                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .child("Horizon"),
+            )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.go(Page::Play);
                 cx.notify();
@@ -156,15 +151,12 @@ impl Launcher {
         let mut tabs = div()
             .flex()
             .items_center()
-            .gap(px(if compact { 2. } else { 4. }))
+            .gap(px(4.))
             .min_w_0();
         for (page, label, _) in Page::in_top_bar(self.wardrobe_shown()) {
             // The Shop opens from the Wardrobe, so the Wardrobe's tab stays lit in it.
             let lit = self.page == page || (page == Page::Wardrobe && self.page == Page::Shop);
-            let mut item = ui::nav_tab(format!("nav-{label}"), tr(label), lit, &t);
-            if compact {
-                item = item.px(px(8.));
-            }
+            let item = ui::nav_tab(format!("nav-{label}"), tr(label), lit, &t);
             tabs = tabs.child(
                 item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.go(page);
@@ -206,7 +198,7 @@ impl Launcher {
                     div()
                         .flex()
                         .flex_col()
-                        .max_w(px(if compact { 100. } else { 150. }))
+                        .max_w(px(150.))
                         .child(
                             ui::text(14., FontWeight::SEMIBOLD, ink::FULL)
                                 .line_height(px(17.))
@@ -254,52 +246,13 @@ impl Launcher {
                     .cursor_pointer()
                     .child(microsoft::logo(16.))
                     .when(!tight, |d| {
-                        d.child(
-                            ui::text(14., FontWeight::MEDIUM, ink::FULL)
-                                .child(tr("Sign in with Microsoft")),
-                        )
+                        d.child(ui::text(14., FontWeight::MEDIUM, ink::FULL).child(tr("Sign in")))
                     })
-                    .when(tight, |d| d.tooltip(ui::tip(tr("Sign in with Microsoft"))))
+                    .tooltip(ui::tip(tr("Sign in with Microsoft")))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.start_sign_in();
                         cx.notify();
                     })),
-                &t,
-            )
-        });
-        // Subtle Sponsor link in the top bar so it stays accessible without cluttering Versions.
-        let sponsor = (!self.links.sponsor.is_empty()).then(|| {
-            let url = self.links.sponsor.clone();
-            let sp_id = SharedString::from("topbar-sponsor");
-            keyboard(
-                track_hover(
-                    div()
-                        .id(sp_id.clone())
-                        .relative()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(7.))
-                        .h(px(38.))
-                        .when(compact, |d| d.w(px(38.)))
-                        .when(!compact, |d| d.px(px(12.)))
-                        .rounded(px(radius::CONTROL))
-                        .bg(white(fill::ROW_HOVER))
-                        .cursor_pointer()
-                        .child(ui::hover_edge(&sp_id, radius::CONTROL, fill::HOVER, false))
-                        .child(ui::icon("favourite", 15., white(ink::SOFT)).relative())
-                        .when(!compact, |d| {
-                            d.child(
-                                ui::text(13.5, FontWeight::MEDIUM, ink::STRONG)
-                                    .relative()
-                                    .child(tr("Sponsor")),
-                            )
-                        })
-                        .when(compact, |d| d.tooltip(ui::tip(tr("Sponsor"))))
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                    sp_id,
-                ),
                 &t,
             )
         });
@@ -320,39 +273,15 @@ impl Launcher {
                     .items_center()
                     .gap(px(10.))
                     .h(px(40.))
-                    .w(px(if search_compact { 40. } else { 200. }))
-                    .when(search_compact, |d| d.justify_center())
-                    .when(!search_compact, |d| d.px(px(12.)))
+                    .w(px(40.))
+                    .justify_center()
                     .rounded(px(radius::CONTROL))
                     .border_1()
                     .border_color(white(ui::edge::REST))
                     .cursor_pointer()
                     .child(ui::hover_edge(&sid, radius::CONTROL, fill::HOVER, true))
                     .child(ui::icon("search-01", 16., white(ink::QUIET)).relative())
-                    .when(!search_compact, |d| {
-                        d.child(
-                            ui::text(13.5, FontWeight::NORMAL, ink::QUIET)
-                                .relative()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(tr("Search…")),
-                        )
-                        .child(
-                            ui::text(11.5, FontWeight::MEDIUM, ink::DIM)
-                                .relative()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .h(px(20.))
-                                .px(px(6.))
-                                .rounded(px(5.))
-                                .border_1()
-                                .border_color(white(ui::edge::REST))
-                                .child(key.to_string()),
-                        )
-                    })
-                    .when(search_compact, |d| d.tooltip(ui::tip(tr("Search…"))))
+                    .tooltip(ui::tip(format!("{} ({key})", tr("Search…"))))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.palette_toggle(window, cx);
                         cx.notify();
@@ -378,7 +307,7 @@ impl Launcher {
             .child(
                 div()
                     .flex()
-                    .flex_none()
+                    .flex_shrink(1.)
                     .max_w(px(640.))
                     .min_w_0()
                     .child(strip),
@@ -387,12 +316,10 @@ impl Launcher {
                 div()
                     .flex()
                     .flex_1()
-                    .min_w_0()
                     .justify_end()
                     .items_center()
                     .gap(px(8.))
                     .children(smp_pill)
-                    .children(sponsor)
                     .child(search)
                     .child(self.topbar_settings(cx))
                     .child(account)
@@ -432,6 +359,23 @@ impl Launcher {
                     cx.notify();
                 })),
             )
+            // The page is open: the tabs' sunrise bar under the icon, so Settings reads as a page.
+            .when(self.page == Page::Settings, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom(px(-3.))
+                        .left(px(10.))
+                        .right(px(10.))
+                        .h(px(2.))
+                        .rounded(px(2.))
+                        .bg(ui::grad(
+                            90.,
+                            ui::color(self.look.accent_soft),
+                            ui::color(self.look.accent),
+                        )),
+                )
+            })
             .when(updating, |d| {
                 d.child(
                     div()
@@ -529,6 +473,14 @@ impl Launcher {
                 }),
             ),
         ));
+        // Sponsoring lives here, not in the bar: it is rarely used and the widest quiet item.
+        if !self.links.sponsor.is_empty() {
+            let url = self.links.sponsor.clone();
+            menu = menu.child(
+                ui::menu_row("account-sponsor", "favourite", tr("Sponsor"), false, &t)
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
         Some(deferred(
             div().absolute().top(px(52.)).right_0().child(menu),
         ))

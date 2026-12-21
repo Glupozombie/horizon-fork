@@ -697,4 +697,50 @@ mod tests {
         assert_eq!(idle_signed_out, JoinAction::SignIn);
         assert!(idle_signed_out.interactive());
     }
+
+    /// The top bar's right side (SMP pill, search, settings, player, Sign in), as drawn, in px.
+    fn right_side(width: f32, has_smp: bool, signed_in: bool) -> f32 {
+        let tight = topbar_tight(width, has_smp);
+        let pill = if has_smp {
+            match SmpPillLayout::for_window(width, !signed_in) {
+                SmpPillLayout::Wide { show_online_word: true } => 240.,
+                SmpPillLayout::Wide { .. } => 200.,
+                SmpPillLayout::Medium => 130.,
+                SmpPillLayout::Slim => 96.,
+            }
+        } else {
+            0.
+        };
+        let account = if signed_in && !tight { 190. } else { 70. };
+        let sign_in = match (signed_in, tight) {
+            (true, _) => 0.,
+            (false, true) => 44.,
+            (false, false) => 112.,
+        };
+        let items = [pill, 40., 40., account, sign_in];
+        let shown = items.iter().filter(|w| **w > 0.).count() as f32;
+        items.iter().sum::<f32>() + 8. * (shown - 1.)
+    }
+
+    #[test]
+    fn the_top_bar_keeps_the_pages_clear_of_the_right_side_at_every_width() {
+        // The mark (~125), the bar's padding (~72), the gaps between its three columns (24) and the
+        // four page tabs at the least width they scroll below (~330) must fit beside the right
+        // side; a window narrower than that scrolls the tabs instead of overlapping.
+        let fixed = 125. + 72. + 24. + 330.;
+        for has_smp in [false, true] {
+            for signed_in in [false, true] {
+                let mut width = 960.;
+                while width <= 2000. {
+                    let right = right_side(width, has_smp, signed_in);
+                    assert!(
+                        fixed + right <= width,
+                        "{width}px (smp {has_smp}, signed in {signed_in}): needs {}",
+                        fixed + right
+                    );
+                    width += 10.;
+                }
+            }
+        }
+    }
 }
