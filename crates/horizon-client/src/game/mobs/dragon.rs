@@ -1030,7 +1030,6 @@ impl Dragon {
     }
     /// `hurt_part_from` with `apply_killing_blow` deferred to `Game` when running
     /// `LivingEntity.die` hooks (`living_death`, `mob_died`, `living_death_post`).
-    #[allow(clippy::too_many_arguments)]
     fn hurt_part_with(
         &mut self,
         level: &mut DamageLevel<'_>,
@@ -1123,7 +1122,6 @@ impl Dragon {
             });
         }
     }
-    #[allow(clippy::too_many_arguments)]
     fn hurt_from_with(
         &mut self,
         level: &mut DamageLevel<'_>,
@@ -1706,7 +1704,7 @@ impl Game<'_> {
     pub(super) fn fight_players(&self) -> Vec<FightPlayer> {
         let mut out = Vec::new();
         if let Some(p) = self.player.as_ref()
-            && !self.acting_view_only()
+            && !self.current_staff_vanished()
         {
             out.push(FightPlayer {
                 who: FightWho::Host,
@@ -1781,7 +1779,7 @@ impl Game<'_> {
         let near =
             |p: [f64; 3]| p[0].powi(2) + (p[1] - 128.0).powi(2) + p[2].powi(2) <= 192.0 * 192.0;
         let host = self.player.as_ref().is_some_and(|p| {
-            !self.acting_view_only()
+            !self.current_staff_vanished()
                 && !p.health.dead_or_dying()
                 && near([p.position.x, p.position.y, p.position.z])
         });

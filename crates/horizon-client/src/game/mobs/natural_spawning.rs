@@ -1682,7 +1682,7 @@ impl<'a> Game<'a> {
             }))
     }
     fn local_level_player(&self) -> Option<LevelPlayer> {
-        if self.acting_view_only() {
+        if self.current_staff_vanished() {
             return None;
         }
         self.player_view().map(|p| LevelPlayer {

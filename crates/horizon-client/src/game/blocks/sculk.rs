@@ -3027,6 +3027,7 @@ impl Game<'_> {
             );
             if let Some(last) = self.sculk.last_health
                 && health < last
+                && !self.current_staff_vanished()
             {
                 self.post_entity_event("minecraft:entity_damage", Who::Player);
             }

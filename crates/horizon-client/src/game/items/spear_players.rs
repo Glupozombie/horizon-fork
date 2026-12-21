@@ -171,7 +171,17 @@ impl Game<'_> {
         dismounts: bool,
         hand: Hand,
     ) -> Option<PlayerStab> {
-        let victim = self.stab_players.get(target)?.conn;
+        let candidate = *self.stab_players.get(target)?;
+        let victim = candidate.conn;
+        let at = self.lan.as_ref()?.hub.guest(victim)?.position;
+        if !self.secondary_attack_allowed(
+            self.lan_acting,
+            candidate.entity_id,
+            "minecraft:player",
+            at,
+        ) {
+            return None;
+        }
         let from = self
             .player
             .as_ref()
@@ -286,10 +296,12 @@ impl Game<'_> {
         let host = self.lan.as_ref()?;
         let g = host.hub.guest(s.victim).filter(|g| !g.dead)?;
         let id = g.entity_id;
-        let (attacker_id, attacker_name) = host
+        // Either side may have vanished since the jab queued this stab.
+        let a = host
             .hub
             .guest(attacker)
-            .map(|a| (a.entity_id, self.player_text(&a.name, a.uuid)))?;
+            .filter(|a| host.hub.guests_can_melee(a, g))?;
+        let (attacker_id, attacker_name) = (a.entity_id, self.player_text(&a.name, a.uuid));
         let attack = self.attack_of(attacker_id);
         let land = |g: &mut Self| {
             g.with_attack(attack.clone(), |g| {
