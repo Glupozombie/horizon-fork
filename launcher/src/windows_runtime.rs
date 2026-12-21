@@ -227,12 +227,13 @@ fn sync(from: &Path, to: &Path, skip: &[&str]) -> io::Result<()> {
             }
             place(&entry.path(), &target)?;
         }
-        kept.insert(name);
+        // Windows resolves names without case: `Assets` on disk may be the `assets` just synced.
+        kept.insert(name.to_ascii_lowercase());
     }
     for entry in fs::read_dir(to)? {
         let entry = entry?;
         let name = entry.file_name();
-        if !omitted(&name, skip) && !kept.contains(&name) {
+        if !omitted(&name, skip) && !kept.contains(&name.to_ascii_lowercase()) {
             discard(&entry.path())?;
         }
     }
@@ -780,6 +781,20 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_renamed_only_in_case_is_not_removed_as_stale() {
+        let root = std::env::temp_dir().join(format!("horizon-case-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, new, slot) = (root.join("old"), root.join("new"), root.join("slot"));
+        fs::create_dir_all(old.join("Assets")).unwrap();
+        fs::create_dir_all(new.join("assets")).unwrap();
+        fs::write(new.join("assets/a"), "a").unwrap();
+        sync(&old, &slot, &[]).unwrap();
+        sync(&new, &slot, &[]).unwrap();
+        assert!(slot.join("assets/a").is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_home_can_play_while_another_home_runs_the_same_version() {
         let root = std::env::temp_dir().join(format!("horizon-two-homes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -819,7 +834,8 @@ mod tests {
         crate::process::hide_console(&mut running);
         let mut child = running.spawn().unwrap();
         // Home a plays, so the version's exe is open for running and held by its guard.
-        let second = prepare_in(&b, &root.join("run"));
+        // The guard must not outlive the assertion: it would block the cleanup below.
+        let second = prepare_in(&b, &root.join("run")).map(drop);
         let _ = child.kill();
         child.wait().unwrap();
         drop(playing);
