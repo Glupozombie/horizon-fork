@@ -28,6 +28,7 @@ fn member(imports: &[&str], table: &[(String, u64, bool)], body: &str) -> Vec<u8
       (@custom "dylink.0" "\01\04\00\00\00\00")
       (import "env" "memory" (memory 1))
       {declared}
+      (import "horizon" "host_reply" (func $retry (param i32)))
       (func (export "horizon_layout") (result i64) i64.const {layout})
       (func (export "horizon_in") (param i32) (result i32) i32.const 512)
       (global $calls (mut i32) (i32.const 0))
@@ -86,28 +87,92 @@ fn a_call_linked_by_name_reaches_the_games_method() {
 }
 
 #[test]
-fn old_wasm_clipboard_imports_are_refused_until_rebuilt() {
+fn legacy_widgets_have_private_clipboards_even_in_a_shared_group() {
     assert_eq!(
         crate::boundary::WASM_DENIED_KEYS,
         horizon_mod_package::manifest::WASM_DENIED_CALLS
     );
     crate::test_stack::on_guest_stack(|| {
-        for call in [
-            ("ClientHost", "clipboard_text"),
-            ("ClientHost", "set_clipboard_text"),
-        ] {
-            let name = import(call);
-            let key = crate::calls::key(name);
-            let bytes = member(&[name], &[entry(key)], "i64.const 0");
-            assert_eq!(
-                load(&[("old_widget", &bytes)])
-                    .err()
-                    .expect("clipboard import must be refused"),
-                Refusal::Denied {
-                    call: key.to_owned(),
-                }
-            );
-        }
+        let names = [
+            import(("ClientHost", "clipboard_text")),
+            import(("ClientHost", "set_clipboard_text")),
+        ];
+        let table = names.map(|name| entry(crate::calls::key(name)));
+        // Hook 7 copies the wire string at horizon_in. Return the read reply from
+        // offset 2048 on every invocation, using the exact byte count the host wrote.
+        let bytes = member(
+            &names,
+            &table,
+            r#"
+            local.get 0 i32.const 7 i32.eq if
+                i32.const 512 i32.const 10 i32.const 1024 i32.const 1 call $call1 drop
+                i32.const 1024 i32.load8_u i32.eqz if unreachable end
+            end
+            i64.const 8796093022208
+            i32.const 0 i32.const 0 i32.const 2048 i32.const 0 call $call0
+            i64.extend_i32_u i64.or
+            i32.const 2048 call $retry"#,
+        );
+        let mods = load(&[("first", &bytes), ("second", &bytes)]).unwrap();
+        let run = |index: usize, hook, text: &str| {
+            mods[index]
+                .call(
+                    CallClass::Hook,
+                    Frame::default(),
+                    hook,
+                    None,
+                    |w| w.put(text),
+                    |r| r.take::<Option<String>>(),
+                )
+                .unwrap()
+        };
+        assert_eq!(run(0, 8, ""), None);
+        assert_eq!(run(0, 7, "sample").as_deref(), Some("sample"));
+        assert_eq!(run(1, 8, ""), None);
+        assert_eq!(run(1, 7, "second").as_deref(), Some("second"));
+        assert_eq!(run(0, 8, "").as_deref(), Some("sample"));
+    })
+}
+
+#[test]
+fn a_malformed_legacy_cut_stops_before_removing_the_selection() {
+    crate::test_stack::on_guest_stack(|| {
+        let write = import(("ClientHost", "set_clipboard_text"));
+        // The text payload lacks a byte. A normal return (even false) would allow
+        // the old widget to proceed with deleting the selection.
+        let bytes = member(
+            &[write],
+            &[entry(crate::calls::key(write))],
+            "i32.const 512 i32.const 5 i32.const 1024 i32.const 1 call $call0 drop i64.const 0",
+        );
+        let module = load(&[("widget", &bytes)]).unwrap().remove(0);
+        let result = module.call(
+            CallClass::Hook,
+            Frame::default(),
+            7,
+            None,
+            |w| w.put("ab"),
+            |_| Ok(()),
+        );
+        assert!(result.is_none());
+    })
+}
+
+#[test]
+fn wrong_clipboard_signatures_never_get_the_private_adapter() {
+    crate::test_stack::on_guest_stack(|| {
+        let bytes = member(
+            &["ClientHost::clipboard_text#0000000000000000"],
+            &[],
+            "unreachable",
+        );
+        assert_eq!(
+            load(&[("old", &bytes)]).err(),
+            Some(Refusal::Call {
+                call: "ClientHost::clipboard_text".into(),
+                changed: true,
+            })
+        );
     })
 }
 

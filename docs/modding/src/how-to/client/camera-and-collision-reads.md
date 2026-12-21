@@ -35,12 +35,10 @@ window or control socket. At other times or on a server, the read returns `None`
 without copying. Vanilla's own clipboard shortcuts are unchanged.
 
 Wasm mods cannot read or write the system clipboard through the host, even during input callbacks.
-The host dispatcher returns `None` for reads and `false` for writes without copying, and the Wasm
-loader refuses existing Wasm binaries that import `clipboard_text` or `set_clipboard_text` (including
-shared text widgets built against an older SDK, whose Cut handler would otherwise delete the
-selection) until they are rebuilt against the updated SDK. Shared text widgets built with the updated
-SDK still accept typing, selection, navigation and deletion while ignoring Copy, Cut and Paste
-shortcuts in Wasm.
+Older Wasm widgets with matching clipboard imports can copy, cut and paste within the same
+mod. Each mod starts with an empty private clipboard that disappears on unload. Writes over
+1 MiB stop the call before Cut can discard the selection. The usual transport and signature
+checks still apply. Current Wasm widgets ignore Copy, Cut and Paste shortcuts.
 
 ## Camera snapshots and perspective
 

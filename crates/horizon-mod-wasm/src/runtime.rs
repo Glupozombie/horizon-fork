@@ -171,6 +171,8 @@ pub(crate) struct State {
     imports: Vec<Vec<u8>>,
     depth: usize,
     path: Vec<(Arc<str>, u32)>,
+    // Indexed by the active module, never by a guest-supplied name. Dropped with the group.
+    clipboards: std::collections::HashMap<Arc<str>, String>,
     refusals: std::collections::HashSet<String>,
     epoch_budget: u64,
     group: usize,
@@ -193,6 +195,7 @@ impl State {
             imports: Vec::new(),
             depth: 0,
             path: Vec::with_capacity(64),
+            clipboards: Default::default(),
             refusals: Default::default(),
             epoch_budget: 0,
             group: 0,
@@ -968,6 +971,69 @@ fn calls_of(
     Ok(Reader::decode(bytes)?)
 }
 
+/// Old shared widgets perform Cut even if the write returns false. Give these two
+/// imports a private text buffer. They never enter native dispatch, even in an input
+/// callback. Reject malformed or excessive writes before the widget can delete text.
+#[derive(Clone, Copy)]
+enum PrivateClipboard {
+    Read,
+    Write,
+}
+
+impl PrivateClipboard {
+    fn call(
+        self,
+        mut caller: Caller<'_, State>,
+        ptr: u32,
+        len: u32,
+        out: u32,
+        cap: u32,
+    ) -> wasmtime::Result<u32> {
+        let memory = caller
+            .data()
+            .memory
+            .ok_or_else(|| wasmtime::Error::msg("clipboard import during instantiation"))?;
+        let (data, state) = memory.data_and_store_mut(&mut caller);
+        let (module, _) = state
+            .path
+            .last()
+            .ok_or_else(|| wasmtime::Error::msg("clipboard import outside a call"))?;
+        let input = data
+            .get(ptr as usize..)
+            .and_then(|bytes| bytes.get(..len as usize))
+            .ok_or_else(|| wasmtime::Error::msg("input outside memory"))?;
+        let reply = &mut state.replies[state.depth];
+        reply.clear();
+        match self {
+            Self::Read => {
+                Reader::decode::<()>(input)?;
+                reply.put_opt(state.clipboards.get(module));
+            }
+            Self::Write => {
+                // One MiB of UTF-8 per module, plus the wire length prefix.
+                if input.len() > (1 << 20) + 4 {
+                    return Err(WireError::Length.into());
+                }
+                let text = Reader::decode::<String>(input)?;
+                state.clipboards.insert(module.clone(), text);
+                reply.put(&true);
+            }
+        }
+        if let Some(error) = reply.error() {
+            return Err(error.into());
+        }
+        let size = u32::try_from(reply.bytes().len())?;
+        if size <= cap {
+            data.get_mut(out as usize..)
+                .and_then(|bytes| bytes.get_mut(..size as usize))
+                .ok_or_else(|| wasmtime::Error::msg("output outside memory"))?
+                .copy_from_slice(reply.bytes());
+        }
+        // A short output buffer is retried through the ordinary horizon.host_reply.
+        Ok(size)
+    }
+}
+
 fn host(
     mut caller: Caller<'_, State>,
     id: u32,
@@ -1169,19 +1235,32 @@ impl WasmMod {
                 "host_reply" => Some(Extern::Func(Func::wrap(store, host_reply))),
                 name => {
                     let key = crate::calls::key(name);
-                    if horizon_mod_package::manifest::WASM_DENIED_CALLS.contains(&key) {
-                        // Refuse Wasm binaries that import denied host calls (e.g. clipboard calls
-                        // whose older SDK widgets' Cut ignores `set_clipboard_text`'s result and
-                        // deletes the selection). The current SDK omits them on wasm, so a rebuild
-                        // drops them.
-                        unlinked.get_or_insert(Refusal::Denied {
-                            call: key.to_owned(),
-                        });
-                        return None;
-                    }
                     match crate::boundary::import_by_name(name) {
                         Ok(id) => {
+                            // Resolve the exact signature first. No other denied import
+                            // may fall through to native dispatch.
+                            let private = match key {
+                                "ClientHost::clipboard_text" => Some(PrivateClipboard::Read),
+                                "ClientHost::set_clipboard_text" => Some(PrivateClipboard::Write),
+                                _ if horizon_mod_package::manifest::WASM_DENIED_CALLS
+                                    .contains(&key) =>
+                                {
+                                    unlinked.get_or_insert(Refusal::Denied {
+                                        call: key.to_owned(),
+                                    });
+                                    return None;
+                                }
+                                _ => None,
+                            };
                             imported.insert(key.to_owned());
+                            if let Some(op) = private {
+                                return Some(Extern::Func(Func::wrap(
+                                    store,
+                                    move |caller: Caller<'_, State>, ptr, len, out, cap| {
+                                        op.call(caller, ptr, len, out, cap)
+                                    },
+                                )));
+                            }
                             Some(Extern::Func(Func::wrap(
                                 store,
                                 move |caller: Caller<'_, State>, ptr, len, out, cap| {

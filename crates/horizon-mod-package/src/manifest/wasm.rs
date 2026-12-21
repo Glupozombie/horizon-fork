@@ -4,7 +4,8 @@ use sha2::{Digest, Sha512};
 /// The most a `mod.wasm` may weigh.
 pub const MAX_WASM: u64 = 64 << 20;
 
-/// Wasm host calls this build refuses to link (`horizon-mod-wasm` enforces the same list).
+/// Calls denied access to the native host. Keep recording them for older games that
+/// refuse these imports outright, even when newer runtimes have a sandboxed adapter.
 /// Sorted by key (`Owner::method`) so serialized index entries are deterministic.
 pub const DENIED_CALLS: &[&str] = &[
     "ClientHost::clipboard_text",
