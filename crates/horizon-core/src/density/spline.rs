@@ -1,17 +1,19 @@
 use super::*;
 use std::collections::HashMap;
 
+const INLINE_COORDINATES: usize = 8;
+const LINEAR_SCAN_LIMIT: usize = 16;
+const EMPTY_BUFFER: Option<Vec<f32>> = None;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplineError {
     EmptyPoints,
     NestingTooDeep,
     MissingCoordinate,
-    NanConstant,
 }
 impl std::fmt::Display for SplineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::NanConstant => "a compiled constant spline cannot be NaN",
             Self::EmptyPoints => "a multipoint spline requires at least one point",
             Self::NestingTooDeep => "spline nesting exceeds 256 levels",
             Self::MissingCoordinate => "spline coordinate has no density sampler",
@@ -60,6 +62,7 @@ impl<C: Copy> CubicSpline<C> {
             depth,
         })))
     }
+    #[cfg(test)]
     fn sample(
         &self,
         coordinate: &mut impl FnMut(C) -> Result<f32, SampleError>,
@@ -69,20 +72,21 @@ impl<C: Copy> CubicSpline<C> {
             Self::Multipoint(node) => node,
         };
         let input = coordinate(node.coordinate)?;
-        // Vanilla binarySearch finds the first strictly greater location. Keep
-        // this search even for manually supplied unsorted or NaN locations.
-        let mut first = 0;
-        let mut remaining = node.points.len();
-        while remaining != 0 {
-            let half = remaining / 2;
-            let middle = first + half;
-            if input < node.points[middle].location {
-                remaining = half;
-            } else {
-                first = middle + 1;
-                remaining -= half + 1;
-            }
+        if input.is_nan() {
+            return Ok(f32::NAN);
         }
+        let len = node.points.len();
+        let first = if input <= node.points[0].location {
+            0
+        } else if input >= node.points[len - 1].location {
+            len
+        } else if len == 1 {
+            return Err(SampleError::InvalidSplineInterval);
+        } else {
+            (1..len - 1)
+                .find(|&i| input < node.points[i].location)
+                .unwrap_or(len - 1)
+        };
         if first == 0 || first == node.points.len() {
             let endpoint = if first == 0 { 0 } else { first - 1 };
             let point = &node.points[endpoint];
@@ -224,48 +228,451 @@ impl<C: Copy> CubicSpline<C> {
         })
     }
 }
-impl CubicSpline {
+
+#[derive(Clone, Copy, Debug)]
+enum CompiledChild {
+    Constant(f32),
+    Node(u32),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CompiledNode {
+    coordinate: u32,
+    start: u32,
+    len: u32,
+    linear_scan: bool,
+}
+
+#[derive(Clone, Debug)]
+struct CompiledSpline {
+    root: CompiledChild,
+    invalid_singleton: bool,
+    nodes: Box<[CompiledNode]>,
+    locations: Box<[f32]>,
+    derivatives: Box<[f32]>,
+    children: Box<[CompiledChild]>,
+}
+
+#[derive(Default)]
+struct CompiledSplineBuilder {
+    nodes: Vec<CompiledNode>,
+    locations: Vec<f32>,
+    derivatives: Vec<f32>,
+    children: Vec<CompiledChild>,
+    ids: HashMap<usize, usize>,
+    seen_nodes: HashMap<usize, u32>,
+    coordinates: Vec<Arc<dyn DensitySampler>>,
+}
+
+impl CompiledSplineBuilder {
     fn compile(
-        &self,
+        &mut self,
+        spline: &CubicSpline,
         inputs: &[Arc<dyn DensitySampler>],
-        ids: &mut HashMap<usize, usize>,
-        coordinates: &mut Vec<Arc<dyn DensitySampler>>,
-    ) -> Result<Self, SplineError> {
-        match self {
-            Self::Constant(value) => Ok(Self::Constant(*value)),
-            Self::Multipoint(node) => {
-                let coordinate = if let Some(index) = ids.get(&node.coordinate) {
-                    *index
-                } else {
-                    let input = inputs
-                        .get(node.coordinate)
-                        .ok_or(SplineError::MissingCoordinate)?;
-                    let index = coordinates.len();
-                    coordinates.push(input.clone());
-                    ids.insert(node.coordinate, index);
-                    index
-                };
-                let points = node
-                    .points
+        depth: usize,
+    ) -> Result<CompiledChild, SplineError> {
+        let node = match spline {
+            CubicSpline::Constant(value) => return Ok(CompiledChild::Constant(*value)),
+            CubicSpline::Multipoint(node) => node,
+        };
+        if node.points.is_empty() {
+            return Err(SplineError::EmptyPoints);
+        }
+        if depth >= 256 || depth.saturating_add(node.depth) > 256 {
+            return Err(SplineError::NestingTooDeep);
+        }
+        let key = Arc::as_ptr(node) as usize;
+        if let Some(&existing) = self.seen_nodes.get(&key) {
+            return Ok(CompiledChild::Node(existing));
+        }
+        let coordinate = if let Some(&index) = self.ids.get(&node.coordinate) {
+            index
+        } else {
+            let input = inputs
+                .get(node.coordinate)
+                .ok_or(SplineError::MissingCoordinate)?;
+            let index = self.coordinates.len();
+            self.coordinates.push(Arc::clone(input));
+            self.ids.insert(node.coordinate, index);
+            index
+        };
+        let node_index =
+            u32::try_from(self.nodes.len()).expect("compiled spline node count exceeds u32::MAX");
+        let start_usize = self.locations.len();
+        let start =
+            u32::try_from(start_usize).expect("compiled spline point count exceeds u32::MAX");
+        let len = u32::try_from(node.points.len())
+            .expect("compiled spline node point count exceeds u32::MAX");
+        let coord_u32 =
+            u32::try_from(coordinate).expect("compiled spline coordinate count exceeds u32::MAX");
+
+        let mut linear_scan = node.points.len() <= LINEAR_SCAN_LIMIT;
+        let mut prev_loc = f32::NEG_INFINITY;
+        self.locations.reserve(node.points.len());
+        self.derivatives.reserve(node.points.len());
+        self.children.reserve(node.points.len());
+        for (i, point) in node.points.iter().enumerate() {
+            let loc = point.location;
+            if loc.is_nan() || (i > 0 && prev_loc > loc) {
+                linear_scan = false;
+            }
+            prev_loc = loc;
+            self.locations.push(loc);
+            self.derivatives.push(point.derivative);
+            self.children.push(CompiledChild::Constant(0.0));
+        }
+        self.nodes.push(CompiledNode {
+            coordinate: coord_u32,
+            start,
+            len,
+            linear_scan,
+        });
+        for (offset, point) in node.points.iter().enumerate() {
+            let child = self.compile(&point.value, inputs, depth + 1)?;
+            self.children[start_usize + offset] = child;
+        }
+        self.seen_nodes.insert(key, node_index);
+        Ok(CompiledChild::Node(node_index))
+    }
+
+    fn finish(self, root: CompiledChild) -> (CompiledSpline, Box<[Arc<dyn DensitySampler>]>) {
+        (
+            CompiledSpline {
+                root,
+                invalid_singleton: self
+                    .nodes
                     .iter()
-                    .map(|point| {
-                        Ok(SplinePoint {
-                            location: point.location,
-                            derivative: point.derivative,
-                            value: point.value.compile(inputs, ids, coordinates)?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, SplineError>>()?;
-                Self::multipoint(coordinate, points)
+                    .any(|n| n.len == 1 && self.locations[n.start as usize].is_nan()),
+                nodes: self.nodes.into_boxed_slice(),
+                locations: self.locations.into_boxed_slice(),
+                derivatives: self.derivatives.into_boxed_slice(),
+                children: self.children.into_boxed_slice(),
+            },
+            self.coordinates.into_boxed_slice(),
+        )
+    }
+}
+
+#[inline]
+fn find_interval(locations: &[f32], input: f32, linear_scan: bool) -> usize {
+    let last = locations.len() - 1;
+    if input <= locations[0] {
+        return 0;
+    }
+    if input >= locations[last] {
+        return locations.len();
+    }
+    // Short ordered nodes can count comparisons. Unsorted locations
+    // require vanilla's first match in encounter order.
+    if linear_scan {
+        return locations.len() - locations.iter().filter(|&&v| input < v).count();
+    }
+    (1..last).find(|&i| input < locations[i]).unwrap_or(last)
+}
+
+#[derive(Clone, Copy)]
+struct NeededTail<'a> {
+    mask: &'a [u64],
+    size_y: usize,
+    valid_y_mask: u64,
+    start_col: usize,
+    first_col_bits: u64,
+}
+
+#[inline]
+fn eval_needed_cells(
+    output: &mut [f32],
+    tail: NeededTail<'_>,
+    mut eval_at: impl FnMut(usize) -> f32,
+) {
+    let mut bits = tail.first_col_bits;
+    let base = tail.start_col * tail.size_y;
+    while bits != 0 {
+        let y = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        let index = base + y;
+        output[index] = eval_at(index);
+    }
+    for (offset, &col_mask) in tail.mask[tail.start_col + 1..].iter().enumerate() {
+        let mut bits = col_mask & tail.valid_y_mask;
+        if bits == 0 {
+            continue;
+        }
+        let base = (tail.start_col + 1 + offset) * tail.size_y;
+        while bits != 0 {
+            let y = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let index = base + y;
+            output[index] = eval_at(index);
+        }
+    }
+}
+
+impl CompiledSpline {
+    fn eval_node<F>(&self, mut node_index: u32, coordinate: &mut F) -> Result<f32, SampleError>
+    where
+        F: FnMut(usize) -> Result<f32, SampleError>,
+    {
+        loop {
+            let node = self.nodes[node_index as usize];
+            let input = coordinate(node.coordinate as usize)?;
+            let start = node.start as usize;
+            let len = node.len as usize;
+            let locations = &self.locations[start..start + len];
+            if input.is_nan() {
+                return Ok(f32::NAN);
+            }
+            if len == 1 && locations[0].is_nan() {
+                return Err(SampleError::InvalidSplineInterval);
+            }
+            let first = find_interval(locations, input, node.linear_scan);
+            if first == 0 || first == len {
+                let endpoint = if first == 0 { 0 } else { first - 1 };
+                let idx = start + endpoint;
+                let derivative = self.derivatives[idx];
+                match self.children[idx] {
+                    CompiledChild::Constant(value) => {
+                        return Ok(if derivative == 0.0 {
+                            value
+                        } else {
+                            value + derivative * (input - locations[endpoint])
+                        });
+                    }
+                    CompiledChild::Node(child) if derivative == 0.0 => {
+                        node_index = child;
+                        continue;
+                    }
+                    CompiledChild::Node(child) => {
+                        let value = self.eval_node(child, coordinate)?;
+                        return Ok(value + derivative * (input - locations[endpoint]));
+                    }
+                }
+            }
+            let left_idx = start + first - 1;
+            let right_idx = start + first;
+            let left_loc = locations[first - 1];
+            let right_loc = locations[first];
+            let width = right_loc - left_loc;
+            let alpha = (input - left_loc) / width;
+            let left_value = match self.children[left_idx] {
+                CompiledChild::Constant(value) => value,
+                CompiledChild::Node(child) => self.eval_node(child, coordinate)?,
+            };
+            let right_value = match self.children[right_idx] {
+                CompiledChild::Constant(value) => value,
+                CompiledChild::Node(child) => self.eval_node(child, coordinate)?,
+            };
+            let delta = right_value - left_value;
+            let left_correction = self.derivatives[left_idx] * width - delta;
+            let right_correction = -self.derivatives[right_idx] * width + delta;
+            let linear = left_value + alpha * delta;
+            let correction = left_correction + alpha * (right_correction - left_correction);
+            return Ok(linear + (alpha * (1.0 - alpha)) * correction);
+        }
+    }
+
+    fn eval_node_infallible(&self, mut node_index: u32, coords: &[f32]) -> f32 {
+        loop {
+            let node = self.nodes[node_index as usize];
+            let input = coords[node.coordinate as usize];
+            let start = node.start as usize;
+            let len = node.len as usize;
+            let locations = &self.locations[start..start + len];
+            if input.is_nan() {
+                return f32::NAN;
+            }
+            let first = find_interval(locations, input, node.linear_scan);
+            if first == 0 || first == len {
+                let endpoint = if first == 0 { 0 } else { first - 1 };
+                let idx = start + endpoint;
+                let derivative = self.derivatives[idx];
+                match self.children[idx] {
+                    CompiledChild::Constant(value) => {
+                        return if derivative == 0.0 {
+                            value
+                        } else {
+                            value + derivative * (input - locations[endpoint])
+                        };
+                    }
+                    CompiledChild::Node(child) if derivative == 0.0 => {
+                        node_index = child;
+                        continue;
+                    }
+                    CompiledChild::Node(child) => {
+                        let value = self.eval_node_infallible(child, coords);
+                        return value + derivative * (input - locations[endpoint]);
+                    }
+                }
+            }
+            let left_idx = start + first - 1;
+            let right_idx = start + first;
+            let left_loc = locations[first - 1];
+            let right_loc = locations[first];
+            let width = right_loc - left_loc;
+            let alpha = (input - left_loc) / width;
+            let left_value = match self.children[left_idx] {
+                CompiledChild::Constant(value) => value,
+                CompiledChild::Node(child) => self.eval_node_infallible(child, coords),
+            };
+            let right_value = match self.children[right_idx] {
+                CompiledChild::Constant(value) => value,
+                CompiledChild::Node(child) => self.eval_node_infallible(child, coords),
+            };
+            let delta = right_value - left_value;
+            let left_correction = self.derivatives[left_idx] * width - delta;
+            let right_correction = -self.derivatives[right_idx] * width + delta;
+            let linear = left_value + alpha * delta;
+            let correction = left_correction + alpha * (right_correction - left_correction);
+            return linear + (alpha * (1.0 - alpha)) * correction;
+        }
+    }
+
+    fn eval_volume_infallible(
+        &self,
+        root: u32,
+        slices: &[&[f32]],
+        output: &mut [f32],
+        start_index: usize,
+    ) {
+        let end = start_index + output.len();
+        match slices {
+            [c0] => {
+                for (dst, &v0) in output.iter_mut().zip(&c0[start_index..end]) {
+                    *dst = self.eval_node_infallible(root, &[v0]);
+                }
+            }
+            [c0, c1] => {
+                for ((dst, &v0), &v1) in output
+                    .iter_mut()
+                    .zip(&c0[start_index..end])
+                    .zip(&c1[start_index..end])
+                {
+                    *dst = self.eval_node_infallible(root, &[v0, v1]);
+                }
+            }
+            [c0, c1, c2] => {
+                for (((dst, &v0), &v1), &v2) in output
+                    .iter_mut()
+                    .zip(&c0[start_index..end])
+                    .zip(&c1[start_index..end])
+                    .zip(&c2[start_index..end])
+                {
+                    *dst = self.eval_node_infallible(root, &[v0, v1, v2]);
+                }
+            }
+            [c0, c1, c2, c3] => {
+                for ((((dst, &v0), &v1), &v2), &v3) in output
+                    .iter_mut()
+                    .zip(&c0[start_index..end])
+                    .zip(&c1[start_index..end])
+                    .zip(&c2[start_index..end])
+                    .zip(&c3[start_index..end])
+                {
+                    *dst = self.eval_node_infallible(root, &[v0, v1, v2, v3]);
+                }
+            }
+            _ => {
+                let mut coords = [0.0_f32; INLINE_COORDINATES];
+                let count = slices.len();
+                for (offset, dst) in output.iter_mut().enumerate() {
+                    let cell = start_index + offset;
+                    for (slot, slice) in coords[..count].iter_mut().zip(slices) {
+                        *slot = slice[cell];
+                    }
+                    *dst = self.eval_node_infallible(root, &coords[..count]);
+                }
+            }
+        }
+    }
+
+    fn eval_needed_infallible(
+        &self,
+        root: u32,
+        slices: &[&[f32]],
+        output: &mut [f32],
+        tail: NeededTail<'_>,
+    ) {
+        match slices {
+            [c0] => eval_needed_cells(output, tail, |i| self.eval_node_infallible(root, &[c0[i]])),
+            [c0, c1] => eval_needed_cells(output, tail, |i| {
+                self.eval_node_infallible(root, &[c0[i], c1[i]])
+            }),
+            [c0, c1, c2] => eval_needed_cells(output, tail, |i| {
+                self.eval_node_infallible(root, &[c0[i], c1[i], c2[i]])
+            }),
+            [c0, c1, c2, c3] => eval_needed_cells(output, tail, |i| {
+                self.eval_node_infallible(root, &[c0[i], c1[i], c2[i], c3[i]])
+            }),
+            _ => {
+                let mut coords = [0.0_f32; INLINE_COORDINATES];
+                let count = slices.len();
+                eval_needed_cells(output, tail, |i| {
+                    for (slot, slice) in coords[..count].iter_mut().zip(slices) {
+                        *slot = slice[i];
+                    }
+                    self.eval_node_infallible(root, &coords[..count])
+                });
             }
         }
     }
 }
 
+enum BufferSlots {
+    Inline([Option<Vec<f32>>; INLINE_COORDINATES]),
+    Heap(Vec<Option<Vec<f32>>>),
+}
+
+impl BufferSlots {
+    fn new(count: usize) -> Self {
+        if count <= INLINE_COORDINATES {
+            Self::Inline([EMPTY_BUFFER; INLINE_COORDINATES])
+        } else {
+            let mut slots = Vec::with_capacity(count);
+            slots.resize_with(count, Option::default);
+            Self::Heap(slots)
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [Option<Vec<f32>>] {
+        match self {
+            Self::Inline(slots) => slots,
+            Self::Heap(slots) => slots,
+        }
+    }
+
+    fn release(self, context: &mut SamplerContext) {
+        match self {
+            Self::Inline(slots) => context.scratch.extend(slots.into_iter().flatten()),
+            Self::Heap(slots) => context.scratch.extend(slots.into_iter().flatten()),
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fill_coordinate(
+    slot: &mut Option<Vec<f32>>,
+    sampler: &dyn DensitySampler,
+    context: &mut SamplerContext,
+    volume: DensityVolume,
+    needed: Option<&[u64]>,
+    index: usize,
+) -> Result<f32, SampleError> {
+    let mut buffer = context.scratch.pop().unwrap_or_default();
+    buffer.resize(volume.size(), 0.0);
+    if let Err(error) = sample_with(sampler, context, &mut buffer, volume, needed) {
+        context.scratch.push(buffer);
+        return Err(error);
+    }
+    let value = buffer[index];
+    *slot = Some(buffer);
+    Ok(value)
+}
+
 #[derive(Clone, Debug)]
 pub struct SplineSampler {
-    spline: CubicSpline,
-    coordinates: Vec<Arc<dyn DensitySampler>>,
+    compiled: CompiledSpline,
+    coordinates: Box<[Arc<dyn DensitySampler>]>,
 }
 impl SplineSampler {
     /// Equal coordinate IDs share evaluation results. Structural function
@@ -274,18 +681,194 @@ impl SplineSampler {
         spline: &CubicSpline,
         inputs: &[Arc<dyn DensitySampler>],
     ) -> Result<Self, SplineError> {
-        if matches!(spline, CubicSpline::Constant(value) if value.is_nan()) {
-            return Err(SplineError::NanConstant);
-        }
-        let mut coordinates = Vec::new();
-        let spline = spline.compile(inputs, &mut HashMap::new(), &mut coordinates)?;
+        let mut builder = CompiledSplineBuilder::default();
+        let root = builder.compile(spline, inputs, 0)?;
+        let (compiled, coordinates) = builder.finish(root);
         Ok(Self {
-            spline,
+            compiled,
             coordinates,
         })
     }
     pub fn coordinate_count(&self) -> usize {
         self.coordinates.len()
+    }
+
+    fn sample_spline_volume(
+        &self,
+        context: &mut SamplerContext,
+        output: &mut [f32],
+        volume: DensityVolume,
+        needed: Option<&[u64]>,
+    ) -> Result<(), SampleError> {
+        check_buffer(output, volume)?;
+        let root = match self.compiled.root {
+            CompiledChild::Constant(value) => {
+                output.fill(value);
+                return Ok(());
+            }
+            CompiledChild::Node(root) => root,
+        };
+        check_exact_buffer(output, volume)?;
+        let mut buffer_slots = BufferSlots::new(self.coordinates.len());
+        let result = match needed {
+            None => {
+                self.sample_unmasked(root, context, output, volume, buffer_slots.as_mut_slice())
+            }
+            Some(mask) => self.sample_masked(
+                root,
+                context,
+                output,
+                volume,
+                mask,
+                buffer_slots.as_mut_slice(),
+            ),
+        };
+        // Release in coordinate-ID order, also after a later lazy child fails.
+        buffer_slots.release(context);
+        result
+    }
+
+    fn sample_unmasked(
+        &self,
+        root: u32,
+        context: &mut SamplerContext,
+        output: &mut [f32],
+        volume: DensityVolume,
+        slots: &mut [Option<Vec<f32>>],
+    ) -> Result<(), SampleError> {
+        let coord_count = self.coordinates.len();
+        let can_inline = coord_count <= INLINE_COORDINATES && !self.compiled.invalid_singleton;
+        let mut loaded = 0_usize;
+        // Vanilla's BufferSplineInput samples the first requested
+        // coordinate into the output buffer itself and reads its values
+        // back from there, so a failure mid-volume leaves the first
+        // coordinate's values in the unwritten tail.
+        let mut output_coord: Option<usize> = None;
+        let mut index = 0_usize;
+        while index < output.len() {
+            let value = {
+                let mut get_coord = |id: usize| -> Result<f32, SampleError> {
+                    if Some(id) == output_coord {
+                        return Ok(output[index]);
+                    }
+                    if let Some(buf) = slots[id].as_deref() {
+                        return Ok(buf[index]);
+                    }
+                    if output_coord.is_none() {
+                        sample_with(&*self.coordinates[id], context, output, volume, None)?;
+                        output_coord = Some(id);
+                        loaded += 1;
+                        return Ok(output[index]);
+                    }
+                    let value = fill_coordinate(
+                        &mut slots[id],
+                        &*self.coordinates[id],
+                        context,
+                        volume,
+                        None,
+                        index,
+                    )?;
+                    loaded += 1;
+                    Ok(value)
+                };
+                self.compiled.eval_node(root, &mut get_coord)?
+            };
+            output[index] = value;
+            index += 1;
+            if can_inline && loaded == coord_count {
+                break;
+            }
+        }
+        if index < output.len() {
+            if let Some(id) = output_coord {
+                // Move the aliased coordinate into a slot for the
+                // infallible tail; only indices from `index` on are read.
+                let mut buffer = context.scratch.pop().unwrap_or_default();
+                buffer.resize(volume.size(), 0.0);
+                buffer.copy_from_slice(&output[..volume.size()]);
+                slots[id] = Some(buffer);
+            }
+            let mut slices: [&[f32]; INLINE_COORDINATES] = [&[]; INLINE_COORDINATES];
+            for (dst, src) in slices[..coord_count].iter_mut().zip(&slots[..coord_count]) {
+                *dst = src.as_deref().unwrap();
+            }
+            self.compiled.eval_volume_infallible(
+                root,
+                &slices[..coord_count],
+                &mut output[index..],
+                index,
+            );
+        }
+        Ok(())
+    }
+
+    fn sample_masked(
+        &self,
+        root: u32,
+        context: &mut SamplerContext,
+        output: &mut [f32],
+        volume: DensityVolume,
+        mask: &[u64],
+        slots: &mut [Option<Vec<f32>>],
+    ) -> Result<(), SampleError> {
+        let [size_x, size_y, size_z] = volume.sizes();
+        let columns = size_x * size_z;
+        let active_mask = &mask[..columns];
+        let valid_y_mask = u64::MAX >> (64 - size_y);
+        let coord_count = self.coordinates.len();
+        let can_inline = coord_count <= INLINE_COORDINATES && !self.compiled.invalid_singleton;
+        let mut loaded = 0_usize;
+        let mut col = 0_usize;
+        let mut pending_bits = 0_u64;
+        'lazy: while col < columns {
+            let mut bits = active_mask[col] & valid_y_mask;
+            let base = col * size_y;
+            while bits != 0 {
+                let y = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let index = base + y;
+                let value = self.compiled.eval_node(root, &mut |id| {
+                    if let Some(buf) = slots[id].as_deref() {
+                        return Ok(buf[index]);
+                    }
+                    let value = fill_coordinate(
+                        &mut slots[id],
+                        &*self.coordinates[id],
+                        context,
+                        volume,
+                        Some(mask),
+                        index,
+                    )?;
+                    loaded += 1;
+                    Ok(value)
+                })?;
+                output[index] = value;
+                if can_inline && loaded == coord_count {
+                    pending_bits = bits;
+                    break 'lazy;
+                }
+            }
+            col += 1;
+        }
+        if col < columns {
+            let mut slices: [&[f32]; INLINE_COORDINATES] = [&[]; INLINE_COORDINATES];
+            for (dst, src) in slices[..coord_count].iter_mut().zip(&slots[..coord_count]) {
+                *dst = src.as_deref().unwrap();
+            }
+            self.compiled.eval_needed_infallible(
+                root,
+                &slices[..coord_count],
+                output,
+                NeededTail {
+                    mask: active_mask,
+                    size_y,
+                    valid_y_mask,
+                    start_col: col,
+                    first_col_bits: pending_bits,
+                },
+            );
+        }
+        Ok(())
     }
 }
 impl DensitySampler for SplineSampler {
@@ -297,9 +880,22 @@ impl DensitySampler for SplineSampler {
         context: &mut SamplerContext,
         position: [i32; 3],
     ) -> Result<f32, SampleError> {
+        let root = match self.compiled.root {
+            CompiledChild::Constant(value) => return Ok(value),
+            CompiledChild::Node(root) => root,
+        };
+        if self.coordinates.len() <= INLINE_COORDINATES {
+            let mut values = [f32::NAN; INLINE_COORDINATES];
+            return self.compiled.eval_node(root, &mut |id| {
+                if values[id].is_nan() {
+                    values[id] = self.coordinates[id].sample_value(context, position)?;
+                }
+                Ok(values[id])
+            });
+        }
         context.with_buffer(self.coordinates.len(), |context, values| {
             values.fill(f32::NAN);
-            self.spline.sample(&mut |id| {
+            self.compiled.eval_node(root, &mut |id| {
                 if values[id].is_nan() {
                     values[id] = self.coordinates[id].sample_value(context, position)?;
                 }
@@ -313,35 +909,18 @@ impl DensitySampler for SplineSampler {
         output: &mut [f32],
         volume: DensityVolume,
     ) -> Result<(), SampleError> {
-        check_buffer(output, volume)?;
-        if let CubicSpline::Constant(value) = self.spline {
-            output.fill(value);
-            return Ok(());
-        }
-        check_exact_buffer(output, volume)?;
-        let mut buffers: Vec<Option<Vec<f32>>> =
-            (0..self.coordinates.len()).map(|_| None).collect();
-        let result = (|| {
-            for (index, value) in output.iter_mut().enumerate() {
-                *value = self.spline.sample(&mut |id| {
-                    if buffers[id].is_none() {
-                        let mut buffer = context.scratch.pop().unwrap_or_default();
-                        buffer.resize(volume.size(), 0.0);
-                        if let Err(error) =
-                            self.coordinates[id].sample_volume(context, &mut buffer, volume)
-                        {
-                            context.scratch.push(buffer);
-                            return Err(error);
-                        }
-                        buffers[id] = Some(buffer);
-                    }
-                    Ok(buffers[id].as_ref().unwrap()[index])
-                })?;
-            }
-            Ok(())
-        })();
-        // Release in coordinate-ID order, also after a later lazy child fails.
-        context.scratch.extend(buffers.into_iter().flatten());
-        result
+        self.sample_spline_volume(context, output, volume, None)
+    }
+    fn sample_needed(
+        &self,
+        context: &mut SamplerContext,
+        output: &mut [f32],
+        volume: DensityVolume,
+        needed: &[u64],
+    ) -> Result<(), SampleError> {
+        self.sample_spline_volume(context, output, volume, usable_mask(needed, volume))
     }
 }
+
+#[cfg(test)]
+mod tests;

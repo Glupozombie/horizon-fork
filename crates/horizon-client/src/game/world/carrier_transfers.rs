@@ -245,6 +245,11 @@ impl Game<'_> {
             .unwrap_or(MAX_CARRIERS);
         #[cfg(not(test))]
         let capacity = MAX_CARRIERS;
+        // An autosave's `level.dat` may still be in flight: the store reads its in-use flag
+        // from the file, and `first_use` replaces it, so it must be the last write of it.
+        if let Err(error) = self.world_writes.flush() {
+            log::warn!("Horizon: an autosave's level.dat did not reach the disk: {error}");
+        }
         let mut store = match Store::open_with_capacity(&self.world_root, capacity) {
             Ok(crate::carrier_store::Opened::Live(store)) => store,
             Ok(crate::carrier_store::Opened::NeverUsed) => {
@@ -444,7 +449,7 @@ impl Game<'_> {
                 level.remove_block_entity(*pos, old, false);
                 _b.set_block(level, ticks, *pos, air, 3);
             });
-            self.world.modified.insert((pos.x >> 4, pos.z >> 4));
+            self.world.mark_dirty((pos.x >> 4, pos.z >> 4));
         }
         // Fence the world cells and the carrier until the barrier lifts.
         for pos in cells {
@@ -699,7 +704,7 @@ impl Game<'_> {
             self.with_level(|_b, level, ticks| {
                 _b.set_block(level, ticks, pos, state, 3);
             });
-            self.world.modified.insert((pos.x >> 4, pos.z >> 4));
+            self.world.mark_dirty((pos.x >> 4, pos.z >> 4));
             if let Some(Tag::Compound(map)) = cell.after.entity.clone() {
                 self.with_level(|_b, level, _ticks| {
                     level.load_block_entity(pos, map);
@@ -982,13 +987,25 @@ impl Game<'_> {
         if store.journal().in_progress.is_none() {
             return Ok(());
         }
-        // SaveDir::root is the dimension folder; the regions live in its
-        // region/ child.
-        let region = self.save.root.join("region");
         let states = crate::carrier_store::RegistryStates::new(self.pack.assets.registry);
-        crate::carrier_store::recover(&mut store, &region, &states, self.dim.id())
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        if let Some(mut chunks) = crate::carrier_store::BackendRecovery::from_save(
+            &self.save,
+            &self.pack.assets,
+            world_biomes!(self),
+        ) {
+            crate::carrier_store::recover_with(&mut store, &mut chunks, &states, self.dim.id())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else if crate::save::is_native_world(&self.world_root) {
+            Err("carrier recovery on a native world requires the native chunk backend".into())
+        } else {
+            // SaveDir::root is the dimension folder; the regions live in its
+            // region/ child.
+            let region = self.save.root.join("region");
+            crate::carrier_store::recover(&mut store, &region, &states, self.dim.id())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
     }
 
     /// Saves every affected chunk and waits for the writer's barrier, so
@@ -1009,9 +1026,15 @@ impl Game<'_> {
         if chunks.is_empty() {
             return Ok(());
         }
-        self.save
-            .save_later(&chunks, self.pack.assets.registry, world_biomes!(self))?;
-        self.save.flush()
+        let poi_claims = self.poi_claim_snapshot();
+        self.save.save_later_with_poi_claims(
+            &chunks,
+            self.pack.assets.registry,
+            world_biomes!(self),
+            self.regions.abandoned.as_deref(),
+            Some(poi_claims),
+        )?;
+        self.save.flush_durable()
     }
 }
 
@@ -1134,7 +1157,10 @@ mod tests {
                 ));
             });
             // The block entity's container does not open.
-            assert!(game.refuse_locked_container((4, 64, 4), "minecraft:chest"));
+            assert!(matches!(
+                game.refuse_locked_container((4, 64, 4), "minecraft:chest"),
+                Some(crate::game::storage::ContainerRefusal::CarrierFence)
+            ));
             // Every mod write through the level gate refuses.
             let level = game.level(game.dim.id()).unwrap();
             assert!(!game.native_level_write_allowed(level, fenced));
@@ -1142,7 +1168,10 @@ mod tests {
             // No operation, no refusals: the checks cost one set load.
             game.world.carrier_fences.unlock_cell(fenced);
             assert!(game.native_level_write_allowed(level, fenced));
-            assert!(!game.refuse_locked_container((4, 64, 4), "minecraft:chest"));
+            assert!(
+                game.refuse_locked_container((4, 64, 4), "minecraft:chest")
+                    .is_none()
+            );
         });
     }
 
@@ -1362,6 +1391,7 @@ mod tests {
             let entity = horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
                 None,
                 Some(horizon_client::items::ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:stone".into(),
                     count: 3,
                     damage: 0,
@@ -1437,6 +1467,7 @@ mod tests {
             let entity = horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
                 None,
                 Some(horizon_client::items::ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:stone".into(),
                     count: 3,
                     damage: 0,
@@ -1724,6 +1755,7 @@ mod tests {
                 horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
                     None,
                     Some(horizon_client::items::ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: "minecraft:stone".into(),
                         count: 3,
                         damage: 0,
@@ -2465,7 +2497,7 @@ mod tests {
         let mut data = horizon_core::nbt::Compound::new();
         data.insert(
             "DataVersion".into(),
-            horizon_core::nbt::Tag::Int(horizon_world::DATA_VERSION),
+            horizon_core::nbt::Tag::Int(horizon_world::WORLD_DATA_VERSION),
         );
         crate::save::write_dat(
             &root.join("level.dat"),

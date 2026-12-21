@@ -33,7 +33,7 @@ pub(super) struct LanExplosion {
 /// A particle request awaiting delivery to players in its level.
 pub(super) struct QueuedParticle {
     pub dimension: &'static str,
-    pub options: ParticleOptions,
+    pub options: std::sync::Arc<ParticleOptions>,
     pub state: Option<BlockStateId>,
     pub at: [f64; 3],
     pub spread: [f64; 3],
@@ -42,6 +42,9 @@ pub(super) struct QueuedParticle {
     pub count: i32,
     /// The packet's `RandomizationType` (0 DEFAULT, 1 ALTERNATIVE).
     pub randomization: i32,
+    /// `ServerLevel.sendParticles` with `force`: sent to the players within 512 blocks, not 32,
+    /// and drawn whatever their particle setting (the packet's `overrideLimiter`).
+    pub force: bool,
 }
 
 /// `PowderSnowBlock.entityInside`'s server roll. The branch and both float
@@ -349,8 +352,11 @@ impl Game<'_> {
         if self.remote.is_some() || (known_movement.x == 0.0 && known_movement.z == 0.0) {
             return;
         }
+        // Powder snow has a contextual collision rule: a state without one is not looked up by name.
         let snow = horizon_client::powder_snow::contacts(previous, position, bounds, living, |p| {
-            &*self.res.facts().get(self.world.block(p.x, p.y, p.z)).name == "minecraft:powder_snow"
+            let state = self.world.block(p.x, p.y, p.z);
+            self.collision.has_context_rule(state)
+                && &*self.res.facts().get(state).name == "minecraft:powder_snow"
         });
         for block in snow {
             self.powder_snow_particle(block, position, known_movement);
@@ -381,20 +387,21 @@ impl Game<'_> {
         }
         self.lan_send_particles(QueuedParticle {
             dimension: self.dim.id(),
-            options,
+            options: options.into(),
             state: None,
             at,
             spread: [0.0; 3],
             speed: velocity,
             count: 1,
             randomization: 1,
+            force: false,
         });
     }
 
     /// `ParticleTypes.STREAM_CODEC`'s value for `options`: the type's
     /// network id and the data it carries (`state` for the block particles).
     /// None while not serving, or for a particle whose data isn't sent from
-    /// here (items, trails).
+    /// here (items).
     pub(super) fn network_particle(
         &self,
         options: &ParticleOptions,
@@ -423,7 +430,7 @@ impl Game<'_> {
     /// This window plays on an older release's server through the adapter.
     fn older_server(&self) -> bool {
         self.remote.as_ref().is_some_and(|r| {
-            r.session.server_version() != horizon_protocol::adapter::ServerVersion::Current
+            !r.session.server_version().is_pinned_layout()
         })
     }
 
@@ -520,7 +527,7 @@ impl Game<'_> {
                 f64::from(*z) + 0.5,
             ]),
             NetworkPositionSource::Entity { id, y_offset } => {
-                let id = u32::try_from(*id).ok()?;
+                let id = super::wire_entity_id_to_u32(*id);
                 self.mobs
                     .iter()
                     .find(|m| m.id == id && !m.removed)
@@ -560,7 +567,7 @@ impl Game<'_> {
             );
             return;
         }
-        for _ in 0..p.count {
+        for _ in 0..packet_particle_count(p.count) {
             let (at, v) = spread(self.particles.random(), p.randomization, p.pos, d, s);
             add(&mut self.particles, at, v);
         }
@@ -568,7 +575,8 @@ impl Game<'_> {
 
     /// `ClientPacketListener.handleExplosion`: the blast's particles (its
     /// block particles as the packet lists them) and its sound, when the
-    /// packet carries it, then the player's push.
+    /// packet carries them. The player's push comes as its own
+    /// ClientboundAddEntityMotionPacket, which the packet handler applies.
     pub(super) fn remote_explode(&mut self, p: &play::Explode) {
         // A blast near this player's own body shakes its pad (a server's pads are not this
         // window's: the client half is where a player feels it).
@@ -584,7 +592,7 @@ impl Game<'_> {
                 radius: p.radius,
             });
         }
-        if p.play_sound {
+        if let Some(sound) = &p.sound {
             let pitch = (1.0
                 + (self.particles.random().next_float() - self.particles.random().next_float())
                     * 0.2)
@@ -592,11 +600,19 @@ impl Game<'_> {
             // The packet's explosionSound: a wind charge's burst, a bed's
             // or anchor's blast, a modded sound.
             let sound = self
-                .remote_sound_name(&p.sound)
+                .remote_sound_name(sound)
                 .unwrap_or_else(|| "minecraft:entity.generic.explode".to_owned());
-            self.audio.play(&sound, Some(p.center), 4.0, pitch);
+            self.audio.play_on(
+                mod_api::SoundSource::Blocks as usize,
+                &sound,
+                Some(p.center),
+                4.0,
+                pitch,
+            );
         }
-        if let Some(options) = self.received_particle(&p.particle, p.center) {
+        if let Some(particle) = &p.particle
+            && let Some(options) = self.received_particle(particle, p.center)
+        {
             self.particles.add(&options, p.center, [1.0, 0.0, 0.0]);
         }
         // A wind charge's burst lists none, and one this client can't draw is left out.
@@ -618,14 +634,6 @@ impl Game<'_> {
             p.block_count.max(0) as usize,
             &block_particles,
         );
-        // Entity.pushFromExplosion.
-        if let (Some(push), Some(player)) = (p.knockback, self.player.as_mut()) {
-            player.velocity = Vec3::new(
-                player.velocity.x + push[0],
-                player.velocity.y + push[1],
-                player.velocity.z + push[2],
-            );
-        }
     }
 
     /// `ServerLevel.sendParticles` for the players a server serves: one
@@ -651,6 +659,7 @@ impl Game<'_> {
             speed,
             count,
             randomization,
+            force,
         } = request;
         let Some(particle) = self.network_particle(&options, state) else {
             return;
@@ -661,7 +670,7 @@ impl Game<'_> {
         let horizon_only = particle.horizon_only();
         let body = C::LevelParticles(play::LevelParticles {
             particle,
-            override_limiter: false,
+            override_limiter: force,
             always_show: false,
             pos: at,
             dist: spread.map(|d| d as f32),
@@ -670,13 +679,14 @@ impl Game<'_> {
             randomization,
         })
         .encode();
-        // BlockPos.closerToCenterThan(at, 32): from the centre of the
+        // BlockPos.closerToCenterThan(at, 32), or 512 with `force`: from the centre of the
         // player's block.
+        let reach = if force { 512.0 } else { 32.0 };
         send_native_nearby(host, dimension, body, horizon_only, None, |position| {
             let d: f64 = (0..3)
                 .map(|k| (position[k].floor() + 0.5 - at[k]).powi(2))
                 .sum();
-            d < 32.0 * 32.0
+            d < reach * reach
         });
     }
 
@@ -690,7 +700,7 @@ impl Game<'_> {
             return;
         }
         for sound in std::mem::take(&mut self.creatures.lan_sounds) {
-            let emitter = sound.entity.and_then(|id| u32::try_from(id).ok());
+            let emitter = sound.entity.map(super::wire_entity_id_to_u32);
             let mut asked = LevelSound::new(&sound.sound, sound.at, sound.volume, sound.pitch)
                 .in_source(
                     SoundSource::ALL
@@ -737,7 +747,9 @@ impl Game<'_> {
             // Wrapped for the level's viewers too: one bound to an entity for those tracking it.
             let (dimension, at) = (sound.dimension, sound.at);
             host.hub
-                .send_viewed_sound(dimension, at, range, sound.entity, || packet.clone());
+                .send_viewed_sound(dimension, at, range, sound.entity, sound.except, || {
+                    packet.clone()
+                });
             send_native_nearby(
                 host,
                 sound.dimension,
@@ -766,13 +778,14 @@ impl Game<'_> {
         }
         self.lan_send_particles(QueuedParticle {
             dimension: self.dim.id(),
-            options,
+            options: options.into(),
             state: None,
             at,
             spread: [1.0; 3],
             speed: [0.0; 3],
             count: 8,
             randomization: 1,
+            force: false,
         });
     }
 
@@ -818,7 +831,6 @@ impl Game<'_> {
                 radius,
                 block_count,
                 effects.emitter(small),
-                &effects.sound,
                 &effects.block_particles,
             )
         });
@@ -849,7 +861,6 @@ impl Game<'_> {
         &self,
         center: [f64; 3],
         radius: f32,
-        sound: &str,
         block_count: usize,
         pushed: &[(u32, [f64; 3])],
     ) {
@@ -858,30 +869,35 @@ impl Game<'_> {
         } else {
             ParticleType::GustEmitterLarge
         });
-        let packet = self.lan.as_ref().and_then(|lan| {
-            explosion_packet(&lan.hub, center, radius, block_count, &emitter, sound, &[])
-        });
+        let packet = self
+            .lan
+            .as_ref()
+            .and_then(|lan| explosion_packet(&lan.hub, center, radius, block_count, &emitter, &[]));
         if let Some(packet) = packet {
             self.send_explosion(packet, pushed);
         }
     }
 
     /// `packet` to each player within 64 blocks of its centre, with the push
-    /// `pushed` holds for them.
-    fn send_explosion(&self, mut packet: play::Explode, pushed: &[(u32, [f64; 3])]) {
+    /// `pushed` holds for them sent ahead of it as an
+    /// `ClientboundAddEntityMotionPacket` (26.4's `ServerExplosion.hurtEntities`
+    /// sends the push before `ServerLevel.explode`'s packet loop).
+    fn send_explosion(&self, packet: play::Explode, pushed: &[(u32, [f64; 3])]) {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
         let center = packet.center;
         let plain = C::Explode(packet.clone()).encode();
-        for g in host.hub.guests.iter().filter(|g| host.hub.here(g)) {
-            let d: f64 = (0..3).map(|k| (g.position[k] - center[k]).powi(2)).sum();
-            if d >= 4096.0 {
-                continue;
-            }
+        for g in explosion_audience(host, center)
+            .into_iter()
+            .map(|i| &host.hub.guests[i])
+        {
             match pushed.iter().find(|(conn, _)| *conn == g.conn) {
                 Some((_, push)) => {
-                    packet.knockback = Some(*push);
+                    g.send(&C::AddEntityMotion(play::AddEntityMotion {
+                        id: g.entity_id,
+                        impulse: *push,
+                    }));
                     g.send(&C::Explode(packet.clone()));
                 }
                 None => g.sender.send(plain.clone()),
@@ -890,16 +906,50 @@ impl Game<'_> {
     }
 }
 
-/// `ClientboundExplodePacket` without a push, or None while not serving.
-/// The sound is the level's, which the players hear already, so it isn't
-/// played from the packet.
+/// The rows of the guests in the level within 64 blocks of `center` (their feet's squared distance not 4096 or more,
+/// as the packet's loop tested it), in row order: whom an explosion's packet reaches. The rows whose box meets the
+/// cube of 64 blocks (and a block more) around the centre come from the hub's box index, in row order: a guest's
+/// feet are inside its box, so every guest the distance test takes is among them.
+pub(super) fn explosion_audience(host: &LanHost, center: [f64; 3]) -> Vec<usize> {
+    let reach = 64.0 + 1.0;
+    let area = horizon_core::geometry::Aabb::new(
+        horizon_core::geometry::Vec3::new(center[0] - reach, center[1] - reach, center[2] - reach),
+        horizon_core::geometry::Vec3::new(center[0] + reach, center[1] + reach, center[2] + reach),
+    );
+    let mut rows = Vec::new();
+    host.hub.guests.each_meeting(area, |i, _| rows.push(i));
+    rows.sort_unstable();
+    rows.dedup();
+    rows.retain(|&i| explosion_near(host, &host.hub.guests[i], center));
+    rows
+}
+
+/// [`explosion_audience`] from a walk over every guest: the reference the box index is compared with.
+#[cfg(test)]
+pub(super) fn explosion_audience_walk(host: &LanHost, center: [f64; 3]) -> Vec<usize> {
+    host.hub
+        .guests
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| explosion_near(host, g, center))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn explosion_near(host: &LanHost, g: &horizon_client::lan::guest::Guest, center: [f64; 3]) -> bool {
+    let d: f64 = (0..3).map(|k| (g.position[k] - center[k]).powi(2)).sum();
+    host.hub.here(g) && d < 4096.0
+}
+
+/// `ClientboundExplodePacket`, or None while not serving. The sound is the
+/// level's, which the players hear already, so the packet carries none
+/// (26.4's empty sound); the push is sent separately (see `send_explosion`).
 fn explosion_packet(
     hub: &Hub,
     center: [f64; 3],
     radius: f32,
     block_count: usize,
     emitter: &ParticleOptions,
-    sound: &str,
     block_particles: &[ExplosionParticle],
 ) -> Option<play::Explode> {
     let block_particles = block_particles
@@ -917,15 +967,20 @@ fn explosion_packet(
         center,
         radius,
         block_count: block_count as i32,
-        knockback: None,
-        particle: hub.particle(emitter, None)?,
-        sound: match hub.registry_id("minecraft:sound_event", sound) {
-            Some(id) => (id, None),
-            None => (-1, Some((sound.into(), None))),
-        },
+        particle: Some(hub.particle(emitter, None)?),
+        sound: None,
         block_particles,
-        play_sound: false,
     })
+}
+
+/// How many particles `handleParticleEvent` makes of a packet's `count`. Its
+/// particles share one group, which keeps no more than
+/// `ParticleGroup.MAX_PARTICLES` alive, so a larger count from a server only
+/// costs the client time (a loop of up to 2^31 draws); none below 1.
+fn packet_particle_count(count: i32) -> usize {
+    usize::try_from(count)
+        .unwrap_or(0)
+        .min(horizon_client::particles::MAX_PARTICLES)
 }
 
 #[cfg(test)]
@@ -941,6 +996,16 @@ pub(in crate::game) mod tests {
     use horizon_client::particles::{ExplosionParticle, ParticleOptions, ParticleType};
     use horizon_core::random::LegacyRandom;
     use horizon_protocol::packets::play;
+
+    /// A packet's count makes at most as many particles as one group keeps
+    /// alive (16384); a negative one makes none.
+    #[test]
+    fn a_particle_packet_makes_at_most_a_group_of_particles() {
+        assert_eq!(packet_particle_count(40), 40);
+        assert_eq!(packet_particle_count(16_384), 16_384);
+        assert_eq!(packet_particle_count(i32::MAX), 16_384);
+        assert_eq!(packet_particle_count(-7), 0);
+    }
 
     #[test]
     fn legacy_effect_markers_select_providers_without_a_registry_lookup() {
@@ -1107,9 +1172,10 @@ pub(in crate::game) mod tests {
     }
 
     /// A blast's effects reach `ClientboundExplodePacket` as given: its centre
-    /// particle, its weighted block particles and its sound.
+    /// particle and its weighted block particles. Its sound is the level's,
+    /// sent on its own, so the packet carries none.
     #[test]
-    fn an_explosion_packet_carries_the_blasts_particles_and_sound() {
+    fn an_explosion_packet_carries_the_blasts_particles() {
         let names = vec!["minecraft:flame".into(), "minecraft:end_rod".into()];
         let (hub, _near, _far) = test_hub("ExplosionEffectsTest", names, None);
         let block_particles = [ExplosionParticle {
@@ -1119,21 +1185,15 @@ pub(in crate::game) mod tests {
             weight: 3,
         }];
         let flame = ParticleOptions::simple(ParticleType::Flame);
-        let packet = explosion_packet(
-            &hub,
-            [1.0, 64.0, 2.0],
-            5.0,
-            7,
-            &flame,
-            "test:fuel_tank_burst",
-            &block_particles,
-        )
-        .unwrap();
+        let packet =
+            explosion_packet(&hub, [1.0, 64.0, 2.0], 5.0, 7, &flame, &block_particles).unwrap();
         assert_eq!(
             (packet.center, packet.radius, packet.block_count),
             ([1.0, 64.0, 2.0], 5.0, 7)
         );
-        assert_eq!((packet.particle.id, packet.particle.data), (0, None));
+        let particle = packet.particle.as_ref().unwrap();
+        assert_eq!(particle.id, 0);
+        assert!(particle.data.is_none());
         let [b] = packet.block_particles.as_slice() else {
             panic!("one block particle: {:?}", packet.block_particles);
         };
@@ -1141,10 +1201,7 @@ pub(in crate::game) mod tests {
             (b.particle.id, b.scaling, b.speed, b.weight),
             (1, 0.25, 2.0, 3)
         );
-        assert_eq!(
-            packet.sound,
-            (-1, Some(("test:fuel_tank_burst".to_owned(), None)))
-        );
+        assert_eq!(packet.sound, None);
     }
 
     /// The one `ClientboundLevelParticlesPacket` a guest receives.
@@ -1195,8 +1252,8 @@ pub(in crate::game) mod tests {
     /// themselves (`EntityPositionSource`).
     #[test]
     fn vibration_particles_carry_their_listener_and_arrival_ticks() {
-        // `Particle::read` reads a vibration's data from its pinned id, 58.
-        let mut names = vec!["minecraft:empty".to_string(); 58];
+        // `Particle::read` reads a vibration's data from its pinned id, 59.
+        let mut names = vec!["minecraft:empty".to_string(); 59];
         names.push("minecraft:vibration".to_string());
         let (hub, rx_near, rx_far) = test_hub("VibrationTest", names, None);
 
@@ -1212,7 +1269,7 @@ pub(in crate::game) mod tests {
         assert_eq!(p.max_speed, [0.0; 3]);
         assert_eq!(p.randomization, 0, "DEFAULT");
         assert_eq!(p.pos, at);
-        assert_eq!(p.particle.id, 58);
+        assert_eq!(p.particle.id, 59);
         assert_eq!(
             p.particle.data,
             Some(ParticleData::Vibration {
@@ -1237,7 +1294,7 @@ pub(in crate::game) mod tests {
         assert_eq!(p.max_speed, [0.0; 3]);
         assert_eq!(p.randomization, 0);
         assert_eq!(p.pos, at);
-        assert_eq!(p.particle.id, 58);
+        assert_eq!(p.particle.id, 59);
         assert_eq!(
             p.particle.data,
             Some(ParticleData::Vibration {
@@ -1284,6 +1341,30 @@ pub(in crate::game) mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "daily"]
+    fn vibration_destination_resolves_high_bit_entity_id() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let high_bit_id: u32 = 0x8000_0015;
+            let wire_id = super::super::entity_id_to_wire(high_bit_id);
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs
+                .push(Mob::new(high_bit_id, pig, Vec3::new(3.0, 64.0, -2.0), 0.0));
+
+            let source = NetworkPositionSource::Entity {
+                id: wire_id,
+                y_offset: 0.75,
+            };
+            assert_eq!(
+                game.vibration_destination(&source),
+                Some([3.0, 64.75, -2.0])
+            );
+        });
+    }
+
     /// `ParticleTypes.STREAM_CODEC` for `ColorParticleOption` (`flash`, with
     /// `entity_effect` and `tinted_leaves`): the colour as its ARGB int.
     #[test]
@@ -1291,8 +1372,8 @@ pub(in crate::game) mod tests {
         let (hub, rx_near, rx_far) = test_hub(
             "FlashTest",
             {
-                // `Particle::read` reads a flash's colour from its pinned id, 52.
-                let mut names = vec!["minecraft:empty".to_string(); 52];
+                // `Particle::read` reads a flash's colour from its pinned id, 53.
+                let mut names = vec!["minecraft:empty".to_string(); 53];
                 names.push("minecraft:flash".to_string());
                 names
             },
@@ -1305,10 +1386,65 @@ pub(in crate::game) mod tests {
 
         assert!(rx_far.try_recv().is_err(), "only players within 32 blocks");
         let p = level_particles(&rx_near);
-        assert_eq!(p.particle.id, 52);
+        assert_eq!(p.particle.id, 53);
         assert_eq!(
             p.particle.data,
             Some(ParticleData::Color(0xFFFF_0000u32 as i32))
         );
+    }
+
+    /// `EyeblossomBlock.Type.spawnTransformParticle`'s `TrailParticleOption`:
+    /// the one packet carries the target, the type's colour and the duration,
+    /// with no spread and no speed.
+    #[test]
+    fn trail_particles_carry_their_target_colour_and_duration() {
+        // `Particle::read` reads a trail's data from its pinned id, 60.
+        let mut names = vec!["minecraft:empty".to_string(); 60];
+        names.push("minecraft:trail".to_string());
+        let (hub, rx_near, rx_far) = test_hub("TrailTest", names, None);
+
+        let at = [0.5, 64.5, 0.5];
+        let target = [
+            0.806_652_791_887_043_2,
+            66.159_363_459_920_83,
+            0.988_928_599_005_058_9,
+        ];
+        let options = ParticleOptions::trail(target, 16_545_810, 24);
+        send_hub_level_particles(&hub, &options, at, [0.0; 3], 0.0, 1, None);
+
+        assert!(rx_far.try_recv().is_err(), "only players within 32 blocks");
+        let p = level_particles(&rx_near);
+        assert_eq!(p.count, 1, "one particle");
+        assert_eq!(p.dist, [0.0; 3]);
+        assert_eq!(p.max_speed, [0.0; 3]);
+        assert_eq!(p.randomization, 0, "DEFAULT");
+        assert_eq!(p.pos, at);
+        assert_eq!(p.particle.id, 60);
+        assert_eq!(
+            p.particle.data,
+            Some(ParticleData::Trail(target, 16_545_810, 24))
+        );
+    }
+
+    /// `ParticleTypes.ELDER_GUARDIAN` (pinned id 24, a plain type): the
+    /// packet carries just the id and no data, so a guest resolves the name
+    /// and draws the apparition.
+    #[test]
+    fn elder_guardian_particles_carry_only_their_registry_id() {
+        // Plain types carry no data and are read by their pinned id: 24.
+        let mut names = vec!["minecraft:empty".to_string(); 24];
+        names.push("minecraft:elder_guardian".to_string());
+        let (hub, rx_near, rx_far) = test_hub("ElderGuardianTest", names, None);
+
+        let at = [0.0, 64.0, 0.0];
+        let options =
+            ParticleOptions::simple(ParticleType::from_name("minecraft:elder_guardian").unwrap());
+        send_hub_level_particles(&hub, &options, at, [0.0; 3], 0.0, 1, None);
+
+        assert!(rx_far.try_recv().is_err(), "only players within 32 blocks");
+        let p = level_particles(&rx_near);
+        assert_eq!(p.count, 1, "one apparition");
+        assert_eq!(p.particle.id, 24);
+        assert_eq!(p.particle.data, None);
     }
 }

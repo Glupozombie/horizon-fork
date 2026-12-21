@@ -16,6 +16,9 @@ pub enum ItemPose {
     /// A STAB swing (`SwingAnimationType` 2): a spear's jab.
     Stab,
     Using,
+    /// A held-up sword or other `blocks_attacks` item that is no shield
+    /// (`ItemUseAnimation.BLOCK`): turned across the body.
+    Block,
     Eat {
         remaining: f32,
         duration: f32,
@@ -84,6 +87,14 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
     }
     if matches!(pose, ItemPose::Using) {
         return m;
+    }
+    if matches!(pose, ItemPose::Block) {
+        // `FirstPersonHandsAndItemsRenderer` case BLOCK, after the arm's place.
+        return m
+            * Mat4::from_translation(Vec3::new(invert * -0.14142136, 0.08, 0.14142136))
+            * Mat4::from_rotation_x((-102.25f32).to_radians())
+            * Mat4::from_rotation_y((invert * 13.365f32).to_radians())
+            * Mat4::from_rotation_z((invert * 78.05f32).to_radians());
     }
     if let ItemPose::Brush { remaining, partial } = pose {
         return m * brush_transform(left, remaining, partial);
@@ -204,7 +215,9 @@ pub fn legacy_item_pose(
             * Mat4::from_scale(Vec3::splat(0.4))
     };
     let m = match pose {
-        _ if block => {
+        // A sword in use with the BLOCK animation (a server's `blocks_attacks` sword) blocks as
+        // 1.8.9's did too.
+        _ if block || matches!(pose, ItemPose::Block) => {
             // doBlockTransformations.
             first_person(attack)
                 * Mat4::from_translation(Vec3::new(-0.5, 0.2, 0.0))
@@ -474,6 +487,11 @@ impl SwingAnimation {
         kind: 1,
         duration: 6,
     };
+}
+impl Default for SwingAnimation {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 /// `LivingEntity.SwingDescription`.
@@ -1099,10 +1117,8 @@ mod tests {
                 }))
                 .unwrap(),
             );
-            std::sync::Arc::make_mut(&mut models.prototypes).insert(
-                item.into(),
-                [("minecraft:item_model".into(), json!(item))].into(),
-            );
+            std::sync::Arc::make_mut(&mut models.prototypes)
+                .insert(item.into(), json!({"minecraft:item_model": item}));
         }
         let spear = StackView::new("minecraft:spear", 1);
         let sword = StackView::new("minecraft:sword", 1);
@@ -1157,6 +1173,115 @@ mod tests {
             assert!(frame.abs_diff_eq(first, 1.0e-3), "{partial}: {frame:?}");
         }
     }
+    /// A world whose crosshair is on nothing and whose hands never swing
+    /// on their own: only the `Clicks` under test may move it.
+    struct StillWorld {
+        swings: u32,
+    }
+    impl HandWorld for StillWorld {
+        type Held = String;
+        fn hit(&mut self) -> Hit {
+            Hit::Miss
+        }
+        fn is_air(&mut self, _pos: [i32; 3]) -> bool {
+            true
+        }
+        fn creative(&self) -> bool {
+            false
+        }
+        fn spectator(&self) -> bool {
+            false
+        }
+        fn instabuild(&self) -> bool {
+            false
+        }
+        fn hands_busy(&self) -> bool {
+            false
+        }
+        fn using_item(&self) -> bool {
+            false
+        }
+        fn item_enabled(&mut self, _hand: Hand) -> bool {
+            true
+        }
+        fn held_empty(&mut self, _hand: Hand) -> bool {
+            true
+        }
+        fn held_count(&mut self, _hand: Hand) -> i32 {
+            0
+        }
+        fn infinite_materials(&self) -> bool {
+            false
+        }
+        fn cannot_attack(&mut self) -> bool {
+            false
+        }
+        fn piercing_weapon(&mut self) -> bool {
+            false
+        }
+        fn attack_animation(&mut self) -> SwingAnimation {
+            SwingAnimation::DEFAULT
+        }
+        fn interact_animation(&mut self, _hand: Hand) -> SwingAnimation {
+            SwingAnimation::DEFAULT
+        }
+        fn piercing_attack(&mut self, _animation: SwingAnimation) {}
+        fn attack_entity(&mut self) -> bool {
+            false
+        }
+        fn block_action_restricted(&mut self, _pos: [i32; 3]) -> bool {
+            false
+        }
+        fn within_border(&mut self, _pos: [i32; 3]) -> bool {
+            true
+        }
+        fn attack_block(&mut self, _pos: [i32; 3]) {}
+        fn destroy_progress(&mut self, _pos: [i32; 3]) -> f32 {
+            0.0
+        }
+        fn destroy_block(&mut self, _pos: [i32; 3]) -> bool {
+            false
+        }
+        fn main_hand_key(&mut self) -> String {
+            String::new()
+        }
+        fn destroy_stage(&mut self, _pos: [i32; 3], _stage: Option<i32>) {}
+        fn swing(&mut self, _hand: Hand, _animation: SwingAnimation) {
+            self.swings += 1;
+        }
+        fn reset_attack_strength(&mut self) {}
+        fn entity_within_border(&mut self) -> bool {
+            false
+        }
+        fn use_on_entity(&mut self, _hand: Hand) -> Option<UseResult> {
+            None
+        }
+        fn use_on_block(&mut self, _hand: Hand) -> UseResult {
+            UseResult::Pass
+        }
+        fn use_item(&mut self, _hand: Hand) -> UseResult {
+            UseResult::Pass
+        }
+        fn item_used(&mut self, _hand: Hand) {}
+        fn release_using(&mut self) {}
+    }
+
+    /// `MouseHandler.grabMouse`'s `missTime = 10000`: `startAttack` is
+    /// blocked while it stands, and `continueAttack` clears it on release.
+    #[test]
+    fn a_grabs_miss_time_blocks_start_attack_until_the_release_clears_it() {
+        let mut clicks = Clicks::<String> {
+            miss_time: 10000,
+            ..Default::default()
+        };
+        let mut world = StillWorld { swings: 0 };
+        assert!(!clicks.start_attack(&mut world));
+        assert_eq!(world.swings, 0);
+        assert_eq!(clicks.miss_time, 10000);
+        clicks.continue_attack(&mut world, false);
+        assert_eq!(clicks.miss_time, 0);
+    }
+
     #[test]
     fn drawing_a_bow_or_holding_a_charged_crossbow_hides_a_hand() {
         let (bow, apple) = (
@@ -1266,6 +1391,45 @@ mod tests {
         assert!(legacy_item_pose(false, 0.0, 0.0, trident, false).is_none());
     }
 
+    /// A sword really in use with the BLOCK animation (a server made it block) is held up as
+    /// 1.8.9 held a blocking sword, mid-swing too: the same pose as the sword Legacy holds up
+    /// while use is held.
+    #[test]
+    fn legacy_hand_holds_up_a_sword_that_really_blocks() {
+        use glam::Vec3;
+        // 1.8.9 at rest: transformFirstPersonItem(0, 0) = translate(0.56, -0.52, -0.72) .
+        // rotY(45) . scale(0.4), then doBlockTransformations = translate(-0.5, 0.2, 0) .
+        // rotY(30) . rotX(-80) . rotY(60). Its origin lands at
+        // (0.56 + 0.4 * -0.5 * cos45, -0.52 + 0.4 * 0.2, -0.72 - 0.4 * -0.5 * -sin45)...
+        let c45 = std::f32::consts::FRAC_1_SQRT_2;
+        let origin = Vec3::new(0.56 - 0.2 * c45, -0.44, -0.72 + 0.2 * c45);
+        // ...and its up axis: rotY(60) leaves it, rotX(-80) tips it to (0, cos80, -sin80),
+        // rotY(30) turns that to (-sin80 sin30, cos80, -sin80 cos30); then scale(0.4) and
+        // rotY(45), (x, z) -> (c45 (x + z), c45 (z - x)).
+        let (s80, c80) = (80f32.to_radians().sin(), 80f32.to_radians().cos());
+        let (s30, c30) = (0.5f32, 3f32.sqrt() / 2.0);
+        let (x, y, z) = (-s80 * s30 * 0.4, c80 * 0.4, -s80 * c30 * 0.4);
+        let up = Vec3::new(c45 * (x + z), y, c45 * (z - x));
+        // The pose ends with 26.3's display undone (`modern_flat_display`), so the block
+        // transform itself is the pose with 1.8.9's display and 26.3's taken back off.
+        let legacy_display = glam::Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
+            * glam::Mat4::from_rotation_y((-135f32).to_radians())
+            * glam::Mat4::from_rotation_z(25f32.to_radians())
+            * glam::Mat4::from_scale(Vec3::splat(0.85));
+        let blocking = legacy_item_pose(false, 0.0, 0.0, ItemPose::Block, false).unwrap()
+            * modern_flat_display(false)
+            * legacy_display.inverse();
+        let got = blocking.transform_point3(Vec3::ZERO);
+        assert!(got.abs_diff_eq(origin, 1e-4), "{got} vs {origin}");
+        let got = blocking.transform_vector3(Vec3::Y);
+        assert!(got.abs_diff_eq(up, 1e-4), "{got} vs {up}");
+        // The plain held pose (1.8.9's use of an item with no block) is elsewhere.
+        let plain = legacy_item_pose(false, 0.0, 0.0, ItemPose::Using, false).unwrap()
+            * modern_flat_display(false)
+            * legacy_display.inverse();
+        assert!(!plain.transform_point3(Vec3::ZERO).abs_diff_eq(origin, 1e-2));
+    }
+
     #[test]
     fn legacy_hand_does_not_dip_after_a_hit() {
         // Just after a hit the attack strength is 0: 26.3 lowers the main hand to 0,
@@ -1296,6 +1460,8 @@ mod tests {
 }
 
 #[cfg(test)]
+// Expected matrices are float32 replays printed at full precision.
+#[allow(clippy::excessive_precision)]
 mod item_pose_tests {
     use super::*;
     #[test]
@@ -1309,6 +1475,8 @@ mod item_pose_tests {
     fn one_handed_maps_follow_render_one_handed_map() {
         // PoseStack.last().pose() from vanilla's renderOneHandedMap
         // transforms (column-major), for (left, inverse height, attack).
+        // The non-trivial cases use 26.4's `Mth` (nearest-entry table)
+        // values, taken from the 26.4 client jar.
         let cases: [(bool, f32, f32, [f32; 16]); 3] = [
             (
                 false,
@@ -1324,21 +1492,21 @@ mod item_pose_tests {
                 0.25,
                 0.3,
                 [
-                    0.86894435,
-                    -0.34686038,
-                    -0.35302067,
+                    0.868948102,
+                    -0.346851796,
+                    -0.353019923,
                     0.0,
                     0.0,
-                    0.713303,
-                    -0.70085573,
+                    0.713310957,
+                    -0.700847685,
                     0.0,
-                    0.4949098,
-                    0.6090046,
-                    0.61982065,
+                    0.494903266,
+                    0.609000266,
+                    0.619830191,
                     0.0,
-                    -0.1406033,
-                    -0.9197687,
-                    -0.9926984,
+                    -0.140610456,
+                    -0.919800997,
+                    -0.992698312,
                     1.0,
                 ],
             ),
@@ -1347,21 +1515,21 @@ mod item_pose_tests {
                 0.6,
                 0.85,
                 [
-                    0.9919303,
-                    0.024030307,
-                    0.12448644,
+                    0.991936445,
+                    0.0240120664,
+                    0.124440774,
                     0.0,
                     0.0,
-                    0.9818737,
-                    -0.18953651,
+                    0.981887519,
+                    -0.189464808,
                     0.0,
-                    -0.12678458,
-                    0.18800701,
-                    0.97395027,
+                    -0.126736283,
+                    0.187937051,
+                    0.973969996,
                     0.0,
-                    0.5136029,
-                    -1.1862278,
-                    -0.88621765,
+                    0.513649404,
+                    -1.1861999,
+                    -0.886192024,
                     1.0,
                 ],
             ),
@@ -1397,16 +1565,16 @@ mod item_pose_tests {
                 0.65913033, -1.1543381, -0.73980355, 1.0,
             ]),
             (true, 0.25, 0.3, [
-                -0.4967606, 0.84289914, -0.20676011, 0.0,
-                0.7202682, 0.2674863, -0.6400506, 0.0,
-                -0.4841926, -0.46687466, -0.7399901, 0.0,
-                -0.59715486, -1.4160433, -0.7328731, 1.0,
+                -0.496764183, 0.842899859, -0.206748933, 0.0,
+                0.720257163, 0.267488271, -0.640062213, 0.0,
+                -0.484205425, -0.466872513, -0.73998332, 0.0,
+                -0.597159564, -1.41607976, -0.732875586, 1.0,
             ]),
             (false, 0.6, 0.85, [
-                -0.47358897, -0.8403256, -0.2637542, 0.0,
-                0.081554025, 0.25634, -0.96313995, 0.0,
-                0.87696207, -0.47764266, -0.052867785, 0.0,
-                0.61887383, -1.6482887, -0.7229744, 1.0,
+                -0.47355181, -0.840320408, -0.263837963, 0.0,
+                0.0816560537, 0.256377965, -0.963121355, 0.0,
+                0.876972735, -0.477631807, -0.0527910516, 0.0,
+                0.618886769, -1.64829361, -0.722987831, 1.0,
             ]),
         ];
         for (left, inverse_height, attack, want) in one {
@@ -1568,6 +1736,36 @@ mod continuous_use_tests {
             item_pose(false, 0.0, 0.3, ItemPose::Trident { ticks_used: 5.0 })
         );
         assert_ne!(swing, item_pose(false, 0.0, 0.3, ItemPose::Using));
+    }
+    #[test]
+    fn a_blocking_sword_is_turned_across_the_body() {
+        // The CASE BLOCK transform of `FirstPersonHandsAndItemsRenderer` after the arm's place
+        // (translate, -102.25 about X, 13.365 about Y, 78.05 about Z), multiplied out by hand:
+        // where the hand's origin and the item's X axis land, for the right then the left arm.
+        let cases: [(bool, [f32; 3], [f32; 3]); 2] = [
+            (false, [0.4186, -0.44, -0.5786], [0.2015, -0.2544, -0.9459]),
+            (true, [-0.4186, -0.44, -0.5786], [0.2015, 0.2544, 0.9459]),
+        ];
+        for (left, origin, x_axis) in cases {
+            let m = item_pose(left, 0.0, 0.3, ItemPose::Block);
+            let at = m.transform_point3(glam::Vec3::ZERO);
+            let along = m.transform_vector3(glam::Vec3::X);
+            for (got, want) in at.to_array().iter().zip(origin) {
+                assert!((got - want).abs() < 2e-3, "{left}: origin {at}");
+            }
+            for (got, want) in along.to_array().iter().zip(x_axis) {
+                assert!((got - want).abs() < 2e-3, "{left}: x axis {along}");
+            }
+        }
+        // Blocking ignores the swing, like a use, and differs from a plain use.
+        assert_eq!(
+            item_pose(false, 0.0, 0.3, ItemPose::Block),
+            item_pose(false, 0.0, 0.0, ItemPose::Block)
+        );
+        assert_ne!(
+            item_pose(false, 0.0, 0.0, ItemPose::Block),
+            item_pose(false, 0.0, 0.0, ItemPose::Using)
+        );
     }
 }
 

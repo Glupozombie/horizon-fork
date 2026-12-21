@@ -2,6 +2,7 @@
 //! prediction runs, each guest's client ticks (its moves, and its pongs to the ping that ends each server
 //! tick) go into its record (`lan::prediction::record`), which the engine's movement replay plays again.
 use super::hub::Hub;
+use super::prediction::record::Worn;
 use horizon_anticheat::Check;
 
 impl Hub {
@@ -9,7 +10,7 @@ impl Hub {
     pub fn recording(&self) -> bool {
         self.anticheat
             .as_deref()
-            .is_some_and(|ac| ac.config.runs(Check::Prediction))
+            .is_some_and(|ac| ac.config.runs(Check::Prediction) || ac.config.runs(Check::Blatant))
     }
 
     /// A move packet from guest `i`, as it came: the prediction's record of the client tick.
@@ -34,9 +35,11 @@ impl Hub {
         if self.recording() {
             self.guests.update(i, |g| {
                 // Ids are server ticks, cut to 32 bits.
-                g.record
-                    .get_or_insert_default()
-                    .pong(u64::from(id as u32), ticks);
+                // A region transfer carries the record and any outstanding pings.
+                // Its source may have run ahead of this region's deadline clock.
+                let record = g.record.get_or_insert_default();
+                let sent = record.last_pinged().unwrap_or(ticks);
+                record.pong(u64::from(id as u32), sent);
             });
         }
     }
@@ -49,26 +52,52 @@ impl Hub {
             return;
         }
         // What the tick sent the players that changes their movement went out before this ping.
+        // A shared hub visits each dimension in a server tick. Only the player's
+        // own dimension sends the ping. The server and region tick loops own the clock.
         let ticks = self.ticks;
-        self.guests.update_all(|g| {
-            let changes = std::mem::take(
-                g.changes
-                    .get_mut()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-            if let Some(record) = g.record.as_deref_mut() {
-                for change in changes {
-                    record.changed(ticks, change);
-                }
-            }
-        });
+        let dimension = &self.config.dimension;
         let ping = horizon_protocol::packets::play::Clientbound::Ping(
             horizon_protocol::packets::configuration::Ping {
-                id: self.ticks as u32 as i32,
+                id: ticks as u32 as i32,
             },
         );
-        for g in self.guests.iter().filter(|g| g.placed) {
-            g.send(&ping);
-        }
+        self.guests.update_all(|g| {
+            if g.dimension != dimension.as_str() {
+                return;
+            }
+            let changes = g
+                .changes
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // The ping below goes to the players in the world.
+            let placed = g.placed;
+            let dead = g.dead;
+            if let Some(record) = g.record.as_deref_mut() {
+                for (change, worn) in changes.drain(..) {
+                    record.changed(ticks, change);
+                    if let Some(worn) = worn {
+                        record.wore(worn);
+                    }
+                }
+                if dead {
+                    record.made_anew();
+                } else if !record.started()
+                    && let Some(body) = g.motion.as_deref()
+                {
+                    record.start(Worn::Attributes(Box::new(body.attributes.clone())));
+                    record.start(Worn::Effects(body.status.clone()));
+                }
+                if placed {
+                    // A player can change dimension between the two passes.
+                    if record.last_pinged().is_some_and(|last| last >= ticks) {
+                        return;
+                    }
+                    record.pinged(ticks);
+                }
+            }
+            if placed {
+                g.send(&ping);
+            }
+        });
     }
 }

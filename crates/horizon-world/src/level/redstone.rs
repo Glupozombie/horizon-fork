@@ -73,12 +73,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         pos: BlockPos,
         direction: Direction,
         npos: BlockPos,
-        _neighbour: BlockStateId,
+        neighbour: BlockStateId,
     ) -> BlockStateId {
         let b = self.b;
         match direction {
             Direction::Down => {
-                if self.wire_can_survive_on(npos) {
+                if self.wire_can_survive_on(npos, neighbour) {
                     state
                 } else {
                     b.air()
@@ -395,10 +395,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn comparator_refresh(&mut self, pos: BlockPos, state: BlockStateId) {
         let b = self.b;
         let output = self.comparator_calculate_output(pos, state);
+        let key = self.ticks.stored(pos);
         let old = self
             .ticks
             .comparator_outputs
-            .insert(pos, output)
+            .insert(key, output)
             .unwrap_or(0);
         if old != output || b.table.text(state, b.props.mode) == "compare" {
             let should = self.diode_should_turn_on(pos, state);
@@ -1114,12 +1115,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.set_block_and_update(pos, b.table.set_bool(state, b.props.powered, signal));
         }
     }
-    /// `TntBlock.prime` then `removeBlock`.
+    /// `TntBlock.onPlace` / `neighborChanged`: `removeBlock` only once
+    /// `TntBlock.prime` lit the fuse. It refuses on a client (a piston replay
+    /// leaves priming and removal to the server) and with `tnt_explodes` off,
+    /// and the TNT stays.
     pub(crate) fn tnt_check(&mut self, pos: BlockPos) {
-        // TntBlock.prime succeeds only on a ServerLevel. A client's piston
-        // replay must leave priming and block removal to the server.
-        if !self.level.is_client_side() && self.has_neighbor_signal(pos) {
-            self.prime_tnt(pos);
+        if !self.level.is_client_side() && self.has_neighbor_signal(pos) && self.prime_tnt(pos) {
             self.remove_block(pos, false);
         }
     }
@@ -1367,7 +1368,7 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
     pub(crate) fn comparator_output(&self, pos: BlockPos) -> i32 {
         self.ticks
             .comparator_outputs
-            .get(&pos)
+            .get(&self.ticks.stored(pos))
             .copied()
             .unwrap_or(0)
     }
@@ -1478,6 +1479,13 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         let state = self.support_state(pos);
         self.sturdy(pos, Direction::Up) || self.b.is_block(state, self.b.named.hopper)
     }
+    /// `RedstoneWireBlock.canSurviveOn` for a shape update's `neighbourState`:
+    /// `BlockState.updateShape` reads the state passed with the queued update, not
+    /// the live block at the neighbour position.
+    fn wire_can_survive_on_neighbor(&self, pos: BlockPos, state: BlockStateId) -> bool {
+        self.sturdy_for_state(pos, state, Direction::Up)
+            || self.b.is_block(state, self.b.named.hopper)
+    }
     fn wire_connecting_side(
         &self,
         pos: BlockPos,
@@ -1495,7 +1503,7 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
             if placeable_above
                 && self.should_wire_connect_to(above_pos, self.state(above_pos), None, has_hook)
             {
-                return if b.is_face_sturdy(relative, direction.opposite()) {
+                return if self.sturdy(relative_pos, direction.opposite()) {
                     "up"
                 } else {
                     "side"
@@ -1600,8 +1608,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub fn best_neighbor_signal(&self, pos: BlockPos) -> i32 {
         self.signals().best_neighbor_signal(pos)
     }
-    fn wire_can_survive_on(&self, pos: BlockPos) -> bool {
-        self.signals().wire_can_survive_on(pos)
+    fn wire_can_survive_on(&self, pos: BlockPos, state: BlockStateId) -> bool {
+        self.signals().wire_can_survive_on_neighbor(pos, state)
     }
     fn wire_connecting_side(
         &self,

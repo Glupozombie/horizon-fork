@@ -199,8 +199,9 @@ fn discard(path: &Path) -> io::Result<()> {
 
 /// Whether a top-level name is one the slot does not carry.
 fn omitted(name: &std::ffi::OsStr, skip: &[&str]) -> bool {
+    // Windows folder names ignore case, so `Run-Leases` is that folder too.
     skip.iter()
-        .any(|skipped| name == std::ffi::OsStr::new(skipped))
+        .any(|skipped| name.eq_ignore_ascii_case(skipped))
 }
 
 /// Give `to` exactly what `from` holds, leaving equal files untouched. `skip` names top-level
@@ -281,7 +282,13 @@ fn stage(source: &Path, slot: &Path) -> io::Result<Guard> {
         .open(source.join(crate::backend::CLIENT))?;
     // Runtime files (DLLs, native-data and native-mods.json) stay beside the exe.
     // --resources still names the installed version's own resources.
-    sync(source, &game, &[crate::backend::CLIENT, ".local"])?;
+    // A lease registry stays in the launcher's data folder: the game reads the nearest one
+    // above it, and a copy in the slot would hide the one the launcher registered it in.
+    sync(
+        source,
+        &game,
+        &[crate::backend::CLIENT, ".local", "run-leases", "run-records"],
+    )?;
     let recorded = serde_json::to_vec(&fs::canonicalize(source)?)?;
     if fs::read(slot.join("source.json")).ok().as_deref() != Some(recorded.as_slice()) {
         fs::write(slot.join("source.json"), recorded)?;
@@ -661,6 +668,55 @@ mod tests {
         assert!(!in_use_in(&source, &root.join("run")));
         drop(prepare_in(&cmd, &root.join("run")).unwrap());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_version_folder_never_carries_a_lease_registry_into_the_slot() {
+        // The game reads leases from the nearest folder above it with a `run-leases`, its own
+        // first: a copied registry would hide the launcher's, which registered the slot (#21353).
+        // Windows folder names ignore case, so `Run-Leases` is that folder too.
+        for (leases, records) in [("run-leases", "run-records"), ("Run-Leases", "RUN-RECORDS")] {
+            let root = std::env::temp_dir().join(format!(
+                "horizon-slot-leases-{}-{leases}",
+                std::process::id()
+            ));
+            let source = root.join("version");
+            fs::create_dir_all(source.join(leases)).unwrap();
+            fs::create_dir_all(source.join(records).join("record")).unwrap();
+            fs::write(source.join(leases).join("gate"), "").unwrap();
+            // Only the exact names are lease folders: one sharing their prefix is the version's.
+            fs::create_dir_all(source.join("run-leases-extra")).unwrap();
+            fs::write(source.join("run-leases-extra/keep"), "keep").unwrap();
+            fs::write(source.join(crate::backend::CLIENT), "game").unwrap();
+            fs::write(source.join("runtime.dll"), "runtime").unwrap();
+            let home = root.join("home");
+            fs::create_dir_all(&home).unwrap();
+            let mut cmd = Command::new(source.join(crate::backend::CLIENT));
+            cmd.current_dir(&home).env("HORIZON_HOME", &home);
+            crate::run_leases::mark(&mut cmd, &source);
+            let cmd = redirect_in(cmd, &root.join("run"));
+            let guard = prepare_in(&cmd, &root.join("run")).unwrap().unwrap();
+            let game = Path::new(cmd.get_program()).parent().unwrap();
+            let names: Vec<_> = fs::read_dir(game)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            let staged =
+                game.join("runtime.dll").is_file() && game.join("run-leases-extra/keep").is_file();
+            drop(guard);
+            fs::remove_dir_all(root).unwrap();
+            assert!(
+                staged,
+                "{leases}: the version's other files are staged: {names:?}"
+            );
+            assert!(
+                !names.iter().any(|name| {
+                    name.eq_ignore_ascii_case("run-leases")
+                        || name.eq_ignore_ascii_case("run-records")
+                }),
+                "{leases}: a lease folder was copied into the slot: {names:?}"
+            );
+        }
     }
 
     #[test]
