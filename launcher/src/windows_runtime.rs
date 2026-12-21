@@ -287,7 +287,12 @@ fn stage(source: &Path, slot: &Path) -> io::Result<Guard> {
     sync(
         source,
         &game,
-        &[crate::backend::CLIENT, ".local", "run-leases", "run-records"],
+        &[
+            crate::backend::CLIENT,
+            ".local",
+            "run-leases",
+            "run-records",
+        ],
     )?;
     let recorded = serde_json::to_vec(&fs::canonicalize(source)?)?;
     if fs::read(slot.join("source.json")).ok().as_deref() != Some(recorded.as_slice()) {
