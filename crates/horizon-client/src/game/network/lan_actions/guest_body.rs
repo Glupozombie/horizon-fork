@@ -640,6 +640,21 @@ impl Game<'_> {
         if !self.conn_is_integrated_owner(conn) {
             self.as_guest(conn, |game| game.drain_motion_triggers(&events));
         }
+        // The landing rules wrote these blocks raw: a vanished player tramples no farmland
+        // and breaks no turtle egg.
+        if vanished {
+            use horizon_client::landing::FallEvent;
+            for event in events.iter().rev() {
+                let (position, from) = match *event {
+                    MotionEvent::Fall(FallEvent::Write { position, from, .. }) => (position, from),
+                    MotionEvent::Fall(FallEvent::Destroy {
+                        position, state, ..
+                    }) => (position, state),
+                    _ => continue,
+                };
+                let _ = self.world.set(position.x, position.y, position.z, from);
+            }
+        }
         for event in events {
             match event {
                 MotionEvent::Health(horizon_client::health::HealthEvent::DamageBroadcast {
