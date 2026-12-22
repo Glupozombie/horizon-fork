@@ -7,8 +7,16 @@
 //! have blocks. Sections are immutable behind `Arc` (an edit moves a section, `chunks::Encoded`),
 //! so a hash holds while the column has the same sections and the same neighbour mask: it is
 //! computed once per version and shared by every player, and nothing has to invalidate it.
+//!
+//! An unload keeps the hash. A column loaded again has new sections, so its stored form is
+//! fingerprinted once and compared with the one the hash was made of; a match ties the hash to
+//! the new sections without encoding anything. The hashes are not saved: after a restart each
+//! column is encoded once more.
 
-use std::sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering};
+use std::{
+    hash::Hash,
+    sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering},
+};
 
 use horizon_protocol::{
     buf::{Codec, List, Writer},
@@ -29,8 +37,10 @@ use crate::{
 /// Hashes a player holds that the server remembers: what the client answered with, and what it
 /// was sent since. Past this, later chunks are sent in full again.
 const MAX_HOLDS: usize = 1 << 16;
-/// Entries stored between sweeps of those whose column is gone.
+/// Entries stored between sweeps that let go of unloaded columns' sections.
 const SWEEP: usize = 4096;
+/// Columns remembered in one level before it starts again.
+const MAX_COLUMNS: usize = 1 << 17;
 
 /// The chunk hashes a player's client holds.
 pub struct Holds(Mutex<FxHashSet<u64>>);
@@ -82,7 +92,10 @@ impl Capability {
 
 /// What a column's chunk packet says, while its sections and neighbour mask are the same.
 struct Entry {
+    /// The column's sections, while it is loaded: empty once a sweep found it gone.
     sections: Vec<Weak<Section>>,
+    /// [`fingerprint`] of those sections' stored form.
+    content: u64,
     around: SectionMask,
     hash: u64,
     /// Where the block entity list starts in the body, and the bytes after it (the light).
@@ -93,15 +106,40 @@ struct Entry {
 }
 
 impl Entry {
-    fn is_of(&self, chunk: &Chunk, around: SectionMask) -> bool {
-        self.around == around
-            && self.sections.len() == chunk.sections.len()
+    /// Whether the hash is of `chunk` as it is: by its sections' addresses, or for a column
+    /// loaded again by their content, after which the addresses are its new ones.
+    fn is_of(&mut self, chunk: &Chunk, around: SectionMask, key: u64) -> bool {
+        if self.around != around {
+            return false;
+        }
+        let same = self.sections.len() == chunk.sections.len()
             && self
                 .sections
                 .iter()
                 .zip(&chunk.sections)
-                .all(|(w, s)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(s)))
+                .all(|(w, s)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(s)));
+        if same {
+            return true;
+        }
+        if fingerprint(chunk, key) != self.content {
+            return false;
+        }
+        stats().ref_reloads.fetch_add(1, Ordering::Relaxed);
+        self.sections = chunk.sections.iter().map(Arc::downgrade).collect();
+        true
     }
+}
+
+/// A hash of the column's sections as they are stored: cheap to take beside encoding them, and
+/// equal for a column loaded twice from the same save.
+fn fingerprint(chunk: &Chunk, key: u64) -> u64 {
+    let mut state = Xxh3::with_seed(key);
+    for section in &chunk.sections {
+        section.blocks.hash_storage(&mut state);
+        section.biomes.hash_storage(&mut state);
+        section.light.hash(&mut state);
+    }
+    state.digest()
 }
 
 #[derive(Default)]
@@ -142,23 +180,25 @@ impl Server {
         around: SectionMask,
         body: &[u8],
     ) -> Option<(u64, std::ops::Range<usize>)> {
+        let key = self.world.get()?.1;
         let mut hashes = self.hashes.lock().unwrap();
         if let Some(e) = hashes
             .levels
-            .get(level)
-            .and_then(|l| l.get(&(chunk.x, chunk.z)))
-            .filter(|e| e.is_of(chunk, around))
+            .get_mut(level)
+            .and_then(|l| l.get_mut(&(chunk.x, chunk.z)))
+            && e.is_of(chunk, around, key)
         {
             return Some((e.hash, e.tags_at..body.len().checked_sub(e.after_tags)?));
         }
         let started = std::time::Instant::now();
         let tags = chunk_ref::tags_range(body).ok()?;
-        let mut hasher = Xxh3::with_seed(self.world.get()?.1);
+        let mut hasher = Xxh3::with_seed(key);
         hasher.update(&body[..tags.start]);
         hasher.update(&body[tags.end..]);
         let hash = hasher.digest();
         let entry = Entry {
             sections: chunk.sections.iter().map(Arc::downgrade).collect(),
+            content: fingerprint(chunk, key),
             around,
             hash,
             tags_at: tags.start,
@@ -172,14 +212,18 @@ impl Server {
         hashes.stored += 1;
         if hashes.stored.is_multiple_of(SWEEP) {
             for level in hashes.levels.values_mut() {
-                level.retain(|_, e| e.sections.iter().all(|w| w.strong_count() > 0));
+                for e in level.values_mut() {
+                    if e.sections.iter().all(|w| w.strong_count() == 0) {
+                        e.sections = Vec::new();
+                    }
+                }
             }
         }
-        hashes
-            .levels
-            .entry(level.to_owned())
-            .or_default()
-            .insert((chunk.x, chunk.z), entry);
+        let columns = hashes.levels.entry(level.to_owned()).or_default();
+        if columns.len() >= MAX_COLUMNS {
+            columns.clear();
+        }
+        columns.insert((chunk.x, chunk.z), entry);
         Some((hash, tags))
     }
 
@@ -194,10 +238,11 @@ impl Server {
         around: SectionMask,
         holds: &Holds,
     ) -> Option<Vec<u8>> {
+        let key = self.world.get()?.1;
         let (hash, candidates) = {
-            let hashes = self.hashes.lock().unwrap();
-            let e = hashes.levels.get(level)?.get(&(chunk.x, chunk.z))?;
-            if !e.is_of(chunk, around) || !holds.has(e.hash) {
+            let mut hashes = self.hashes.lock().unwrap();
+            let e = hashes.levels.get_mut(level)?.get_mut(&(chunk.x, chunk.z))?;
+            if !holds.has(e.hash) || !e.is_of(chunk, around, key) {
                 return None;
             }
             (e.hash, e.candidates.clone())
@@ -326,6 +371,21 @@ mod tests {
             assert!(unchanged(&chunk, around), "{what}");
             hash = next;
         }
+        // Unloaded and loaded again as it was: new sections, the same hash, nothing encoded.
+        let mut loaded = Chunk::empty(2, -7);
+        for (to, from) in loaded.sections.iter_mut().zip(&chunk.sections) {
+            *to = Arc::new(Section::clone(from));
+        }
+        drop(chunk);
+        assert!(unchanged(&loaded, around), "loaded again");
+        // And not when it comes back different.
+        let mut edited = Chunk::empty(2, -7);
+        for (to, from) in edited.sections.iter_mut().zip(&loaded.sections) {
+            *to = Arc::new(Section::clone(from));
+        }
+        drop(loaded);
+        edited.set(5, 4, 5, 1);
+        assert!(!unchanged(&edited, around), "loaded again, changed");
     }
 
     #[test]
