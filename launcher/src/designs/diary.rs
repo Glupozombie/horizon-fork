@@ -1,8 +1,8 @@
 //! What the diary designs (Journal, Scrapbook, Nightfall, Logbook, Skyline) share. They have no
 //! bar of pages: one column stays beside everything, with the instance, Play and a row for each
 //! thing the instance holds. Browse is the other half of those rows: the open one drops down what
-//! is installed and what can be found; an empty one opens on what can be found. Hosting a
-//! server is with the servers, data packs with the worlds, and the wardrobe with the accounts.
+//! is installed and what can be found. Hosting a server is with the servers, data packs with the
+//! worlds, and the wardrobe with the accounts. The lit row is the page's only title.
 use super::*;
 use chrono::NaiveDate;
 use horizon_launcher::browser::Kind as Find;
@@ -25,16 +25,6 @@ pub(super) struct Row {
     to: To,
 }
 
-/// What can be found for a tab.
-fn found_for(tab: HomeTab) -> Option<Find> {
-    match tab {
-        HomeTab::Mods => Some(Find::Mod),
-        HomeTab::Packs => Some(Find::ResourcePack),
-        HomeTab::Shaders => Some(Find::Shader),
-        _ => None,
-    }
-}
-
 /// The tab a kind of Browse belongs to.
 fn tab_of(kind: Find) -> HomeTab {
     match kind {
@@ -42,14 +32,6 @@ fn tab_of(kind: Find) -> HomeTab {
         Find::ResourcePack => HomeTab::Packs,
         Find::Shader => HomeTab::Shaders,
         Find::DataPack => HomeTab::Worlds,
-    }
-}
-
-/// The row a tab opens: its list, or Browse when the list is known to be empty.
-fn opens(tab: HomeTab, count: Option<usize>) -> To {
-    match found_for(tab) {
-        Some(kind) if count == Some(0) => To::Find(kind),
-        _ => To::Tab(tab),
     }
 }
 
@@ -72,7 +54,7 @@ pub(super) fn rows(l: &mut Launcher, cx: &mut Context<Launcher>) -> Vec<Row> {
         lit: diary,
         to: To::Tab(HomeTab::Overview),
     }];
-    for (tab, count) in l.home_tab_list(cx) {
+    for (tab, _) in l.home_tab_list(cx) {
         if tab == HomeTab::Overview {
             continue;
         }
@@ -81,7 +63,7 @@ pub(super) fn rows(l: &mut Launcher, cx: &mut Context<Launcher>) -> Vec<Row> {
             name,
             icon,
             lit: open == Some(tab),
-            to: opens(tab, count),
+            to: To::Tab(tab),
         });
     }
     rows
@@ -144,12 +126,14 @@ fn ways(l: &Launcher, tab: HomeTab) -> Vec<(&'static str, To)> {
     }
 }
 
-/// The open row's ways, dropped down under it: `inset` px in, where the row's name starts. None
-/// under the other rows and under a row with only itself to show.
+/// The open row's ways, dropped down under it and in line with it: their dots centred `dot` px
+/// in, where the row's icon is, and their names `name` px in. None under the other rows and under
+/// a row with only itself to show.
 pub(super) fn under(
     l: &Launcher,
     row: &Row,
-    inset: f32,
+    dot: f32,
+    name: f32,
     cx: &mut Context<Launcher>,
 ) -> Option<AnyElement> {
     let tab = section(l).filter(|_| row.lit)?;
@@ -168,29 +152,36 @@ pub(super) fn under(
         .flex_col()
         .gap(px(2.))
         .pt(px(4.))
-        .pl(px(inset))
-        .children(ways.into_iter().map(|(name, to)| {
+        .children(ways.into_iter().map(|(way, to)| {
             let lit = to == now;
             let el = div()
-                .id(SharedString::from(format!("way-{name}")))
+                .id(SharedString::from(format!("way-{way}")))
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(10.))
+                .relative()
                 .h(px(WAY))
-                .px(px(10.))
+                .pl(px(name))
+                .pr(px(10.))
                 .rounded(px(design::r(9.)))
                 .when(lit, |d| d.bg(white(0.08)))
                 .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
-                .child(div().size(px(6.)).rounded_full().bg(match lit {
-                    true => accent_text(),
-                    false => white(0.25),
-                }))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(dot - 3.))
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(match lit {
+                            true => accent_text(),
+                            false => white(0.25),
+                        }),
+                )
                 .child(
                     ui::text(14., MEDIUM, if lit { ink::FULL } else { ink::BODY })
                         .flex_1()
                         .truncate()
-                        .child(name),
+                        .child(way),
                 );
             on(l, el, to, cx)
         }));
@@ -211,32 +202,8 @@ pub(super) fn under(
 /// The height of a way.
 const WAY: f32 = 32.;
 
-/// The open section's name.
-pub(super) fn head(l: &Launcher) -> Option<Div> {
-    let name = match (section(l), l.shown_page()) {
-        (Some(tab), _) => glass_home_tabs::tab_label(tab).0,
-        (_, Page::Wardrobe) => tr("Wardrobe"),
-        (_, Page::Shop) => tr("Shop"),
-        (_, Page::Versions) => tr("Versions"),
-        _ => return None,
-    };
-    Some(bar().child(title(32., 1.25).child(name)))
-}
-
-fn bar() -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_between()
-        .gap(px(20.))
-        .px(px(28.))
-        .pt(px(24.))
-        .pb(px(12.))
-}
-
-/// The column at the left, and beside it the page under its section's name.
-pub(super) fn beside(rail: Div, head: Option<Div>, page: AnyElement) -> Div {
+/// The column at the left, and the page beside it.
+pub(super) fn beside(rail: Div, page: AnyElement) -> Div {
     div().flex().child(rail).child(
         div()
             .flex()
@@ -244,7 +211,6 @@ pub(super) fn beside(rail: Div, head: Option<Div>, page: AnyElement) -> Div {
             .flex_1()
             .min_w_0()
             .h_full()
-            .children(head)
             .child(page),
     )
 }
@@ -500,17 +466,12 @@ pub(super) fn blank() -> Div {
 mod tests {
     use super::*;
 
-    /// With no Browse page to go to, every kind of it opens from a row, and an empty list opens
-    /// on what can be found instead of on nothing.
+    /// With no Browse page to go to, every kind of it belongs to a row.
     #[test]
     fn browse_is_in_the_rows() {
         assert!(tab_of(Find::Modpack) == HomeTab::Mods);
         assert!(tab_of(Find::DataPack) == HomeTab::Worlds);
-        assert!(opens(HomeTab::Mods, Some(0)) == To::Find(Find::Mod));
-        assert!(opens(HomeTab::Shaders, Some(0)) == To::Find(Find::Shader));
-        assert!(opens(HomeTab::Packs, Some(3)) == To::Tab(HomeTab::Packs));
-        // Not read yet is not empty.
-        assert!(opens(HomeTab::Mods, None) == To::Tab(HomeTab::Mods));
-        assert!(opens(HomeTab::Worlds, Some(0)) == To::Tab(HomeTab::Worlds));
+        assert!(tab_of(Find::ResourcePack) == HomeTab::Packs);
+        assert!(tab_of(Find::Shader) == HomeTab::Shaders);
     }
 }

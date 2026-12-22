@@ -491,7 +491,7 @@ impl Launcher {
             let body = self.home_tab_body(open, cx);
             return div()
                 .px(px(28.))
-                .pt(px(8.))
+                .pt(px(16.))
                 .pb(px(28.))
                 .child(tab_plate(body));
         }

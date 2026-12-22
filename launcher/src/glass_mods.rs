@@ -94,7 +94,7 @@ impl Launcher {
         let wide = true;
         // The diary designs have the kinds with the tabs they belong to, and the instance beside.
         let header = if crate::design::diary() {
-            div()
+            div().h(px(16.))
         } else if wide {
             div()
                 .flex()

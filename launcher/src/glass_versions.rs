@@ -359,6 +359,8 @@ impl Launcher {
                 .gap(px(20.))
                 .child(page_title)
                 .child(auto_switch)
+                // The diary designs' pages start at the window's edge.
+                .when(crate::design::diary(), |d| d.pt(px(16.)))
                 .mb(px(28.))
         } else {
             div()

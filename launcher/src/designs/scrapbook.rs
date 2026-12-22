@@ -67,7 +67,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
             .child(ui::text(14.5, SEMI, 1.).flex_1().truncate().child(row.name));
         list = list
             .child(diary::on_row(l, el, &row, cx))
-            .children(diary::under(l, &row, 34., cx));
+            .children(diary::under(l, &row, 19., 44., cx));
     }
     let foot = diary::foot(l, inner, cx);
     // The newest picture, as screenshots are shaped, with the icon stuck over its edge; a small
@@ -132,8 +132,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
         .w(px(width))
         .h_full(),
     );
-    let head = diary::head(l);
-    diary::beside(rail, head, page)
+    diary::beside(rail, page)
 }
 
 pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> Div {

@@ -33,7 +33,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
             );
         list = list
             .child(diary::on_row(l, el, &row, cx))
-            .children(diary::under(l, &row, 27., cx));
+            .children(diary::under(l, &row, 18.5, 37., cx));
     }
     let (instances_head, instances) = workbench::instances(l, cx);
     let foot = diary::foot(l, 232., cx);
@@ -71,8 +71,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                 .children(play.map(|play| div().flex().px(px(6.)).pt(px(10.)).child(play)))
                 .child(foot.pt(px(8.))),
         );
-    let head = diary::head(l);
-    diary::beside(rail, head, page)
+    diary::beside(rail, page)
 }
 
 pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> Div {

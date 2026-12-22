@@ -37,7 +37,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                     .child(label),
             );
         keys = keys.child(diary::on_row(l, el, &row, cx));
-        ways = ways.or(diary::under(l, &row, 0., cx));
+        ways = ways.or(diary::under(l, &row, 14., 28., cx));
     }
     let foot = diary::foot(l, width - 12., cx);
     let rail = div()
@@ -73,8 +73,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                 .p(px(6.))
                 .child(div().relative().child(foot)),
         );
-    let head = diary::head(l);
-    diary::beside(rail, head, page)
+    diary::beside(rail, page)
 }
 
 pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> Div {
