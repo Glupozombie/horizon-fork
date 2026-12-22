@@ -403,8 +403,9 @@ in configuration:
 **Chunk cache** (#26733, `lan/chunk_ref.rs`, `chunk_ref_net.rs`). In configuration the server names its
 world and the client answers with the hashes of up to 4 000 chunks it holds of it. A hash is over a chunk
 packet without its block entity list, which each reference carries again. The server keeps it in memory
-while the column's sections and neighbour mask are the same, so it is computed once per version and shared.
-It is not saved with the chunk: after a restart the server encodes a chunk once to learn its hash, and
+while the column's sections and neighbour mask are the same, or, after the column was unloaded and read
+back, while a fingerprint of its blocks, biomes and light is, so it is computed once per version and
+shared. It is not saved with the chunk: after a restart the server encodes a chunk once to learn its hash, and
 still neither compresses nor sends it. A client that lost an entry asks for the chunk again. The cache is
 `chunk-cache/<version>/<server>/<world>/<dimension>/` in the game folder, at most 256 MiB, least recently
 used first out. No references for a player under terrain (anti-xray) rules, with a mod that rewrites or
