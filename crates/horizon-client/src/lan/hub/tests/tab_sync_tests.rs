@@ -665,6 +665,22 @@ impl Server {
             self.ask_grants(at);
         }
         self.hubs[at].sync_tab_lists();
+        // The region's own question who sees whom (melee, the recorder) is answered as the lists are.
+        let hub = &self.hubs[at];
+        for (viewer, other) in hub
+            .guests
+            .iter()
+            .flat_map(|v| hub.guests.iter().map(move |o| (v, o)))
+            .filter(|(v, o)| v.conn != o.conn && o.placed)
+        {
+            assert_eq!(
+                hub.viewer_sees_guest(viewer, other),
+                self.sees(viewer.uuid, other.uuid),
+                "{} sees {}",
+                viewer.uuid,
+                other.uuid
+            );
+        }
     }
 
     fn release(&mut self, uuid: u128) {
