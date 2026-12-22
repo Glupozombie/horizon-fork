@@ -107,12 +107,7 @@ impl Game<'_> {
                 }
             }
             if let Some(host) = self.lan.as_mut() {
-                let _ = host.hub.update_guest(conn, |g| {
-                    if g.tracker.set_sees_hidden(sees) {
-                        // Its entity pairs are checked again on the next sweep.
-                        g.moved = true;
-                    }
-                });
+                host.hub.set_node_sight(conn, sees);
             }
         }
     }

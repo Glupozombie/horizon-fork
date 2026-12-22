@@ -308,12 +308,8 @@ impl Hub {
         });
         // What a vanished player makes is heard by no one else.
         let maker = sound.except_entity.or(sound.entity);
-        if let Some(maker) = maker.and_then(|id| {
-            self.guests
-                .iter()
-                .find(|g| g.entity_id as u32 == id && self.staff_vanished(g.uuid))
-        }) && except != Some(maker.conn)
-        {
+        // Also when the maker is the one left out, as with a goat horn: that only spares it.
+        if maker.is_some_and(|id| self.vanished_entity(id)) {
             return;
         }
         let seed = self.next_sound_seed();

@@ -575,6 +575,8 @@ pub struct Shared {
     /// last built parts and when. A ping inside the window is answered from
     /// them, however the players, motd or limits have since changed.
     status_cache: Mutex<Option<(Instant, StatusParts)>>,
+    /// The node-hidden players each connection may see, for a hub that does not hold it.
+    node_sight: Mutex<crate::fast_hash::FxHashMap<u32, crate::fast_hash::FxHashSet<u128>>>,
     /// The mods' say over a login connection's handshake (`player_handshake`).
     pub handshake: handshake_gate::Gate,
     /// Terrain view definitions and per-player assignments (anti-xray), shared across the server
@@ -1196,6 +1198,21 @@ impl Shared {
     /// Drops a player's roster entry (they left).
     pub fn roster_remove(&self, conn: u32) {
         self.roster.lock().unwrap().retain(|e| e.conn != conn);
+        self.node_sight.lock().unwrap().remove(&conn);
+    }
+    /// Notes which node-hidden players `conn` may see.
+    pub fn set_node_sight(&self, conn: u32, sees: &crate::fast_hash::FxHashSet<u128>) {
+        let mut sight = self.node_sight.lock().unwrap();
+        if sees.is_empty() {
+            sight.remove(&conn);
+        } else {
+            sight.insert(conn, sees.clone());
+        }
+    }
+    /// Whether `conn` was granted sight of the node-hidden player `uuid`.
+    pub fn sees_by_node(&self, conn: u32, uuid: u128) -> bool {
+        let sight = self.node_sight.lock().unwrap();
+        sight.get(&conn).is_some_and(|seen| seen.contains(&uuid))
     }
     /// A player of another hub (one `own` does not hold) that `hit` picks.
     pub fn roster_far(
@@ -1407,6 +1424,7 @@ impl Lan {
             status_hook: AtomicBool::new(false),
             status_asks: Mutex::new(std::collections::VecDeque::new()),
             status_cache: Mutex::new(None),
+            node_sight: Default::default(),
             handshake: handshake_gate::Gate::default(),
             terrain: terrain_view::SharedViews::default(),
             random: Mutex::new(horizon_java_properties::now_millis() as u64 | 1),

@@ -276,6 +276,53 @@ fn hidden_death_broadcast_respects_both_vanish_and_team_visibility() {
     assert!(received_system_chat(&staff_other_rx));
 }
 
+/// A viewer in another region that was granted sight is told the staff member left.
+#[test]
+fn a_node_granted_viewer_in_another_region_loses_the_departed_entry() {
+    let (mut hub_c, _c_dummy_rx) = hub_with_a_guest();
+    let _ = hub_c.guests.remove(0);
+    let _staff_rx = add_named_guest(&mut hub_c, 2, "Staff", 3);
+    hub_c.publish_guest(&hub_c.guests[0]);
+    let mut hub_a = hub_c.region_shell();
+    let normal_rx = add_named_guest(&mut hub_a, 3, "Normal", 0);
+    let granted_rx = add_named_guest(&mut hub_a, 4, "Granted", 0);
+    hub_a.publish_guest(&hub_a.guests[0]);
+    hub_a.publish_guest(&hub_a.guests[1]);
+    let node = mod_api::PermissionNode::new("staff.see", mod_api::PermissionValueType::Boolean);
+    assert!(hub_c.set_node_hidden(2, Some(node)));
+    hub_a.set_node_sight(4, [2].into_iter().collect());
+    drain(&[&normal_rx, &granted_rx]);
+
+    hub_c.send_player_gone(2, 2);
+    assert!(sent(&normal_rx).is_empty());
+    assert_eq!(sent(&granted_rx).len(), 2);
+}
+
+/// A goat horn leaves its blower out: that must not send it to everyone else.
+#[test]
+fn a_vanished_players_horn_is_not_heard() {
+    let (mut hub, rx) = hub_with_a_guest();
+    let _vanished = add_named_guest(&mut hub, 2, "Staff", 3);
+    let node = mod_api::PermissionNode::new(
+        "staff-tools.vanish.see",
+        mod_api::PermissionValueType::Boolean,
+    );
+    assert!(hub.set_node_hidden(2, Some(node)));
+    hub.guests.update(0, |g| g.position = [0.0; 3]);
+    let sound = crate::audio::CapturedSound {
+        event: "fixture:horn".into(),
+        position: [0.0; 3],
+        volume: 1.0,
+        pitch: 1.0,
+        source: 6,
+        entity: Some(hub.guests[1].entity_id as u32),
+        except_entity: None,
+    };
+    drain(&[&rx]);
+    hub.captured_sound(&sound, Some(2));
+    assert!(sent(&rx).is_empty());
+}
+
 #[test]
 fn viewer_sees_guest_blocks_unseen_hidden_and_entity_hidden_targets() {
     let (mut hub, _normal_rx) = hub_with_a_guest();

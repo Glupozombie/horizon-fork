@@ -35,6 +35,31 @@ fn a_vanished_guests_own_sounds_reach_no_one() {
 
 #[test]
 #[ignore = "daily"]
+fn a_sound_bound_to_a_vanished_guest_reaches_no_one() {
+    let mut resources = None;
+    let (mut game, received) = game_of(&mut resources, &[(2, "Staff", 8.5), (3, "Guest", 9.5)]);
+    game.tick_guests();
+    let emitter = game.lan.as_ref().unwrap().hub.guest(2).unwrap().entity_id as u32;
+    for vanished in [false, true] {
+        if vanished {
+            vanish(&mut game, 2);
+        }
+        packets(&received, 3);
+        game.audio.capture = Some(Default::default());
+        let riptide = crate::game::level_sounds::LevelSound::new(
+            "minecraft:item.trident.riptide_1",
+            [8.5, 100.0, 8.5],
+            1.0,
+            1.0,
+        );
+        game.play_bound_sound(riptide, emitter, None);
+        game.lan_broadcast_effects();
+        assert_eq!(packets(&received, 3) == 0, vanished, "vanished {vanished}");
+    }
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_vanished_guest_is_neither_needed_nor_counted_for_sleeping() {
     let mut resources = None;
     let (mut game, _received) = game_of(&mut resources, &[(2, "Staff", 8.5), (3, "Guest", 9.5)]);

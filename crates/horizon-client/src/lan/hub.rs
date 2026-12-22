@@ -2453,9 +2453,27 @@ impl Hub {
             .is_some_and(|node| node.name == "staff-tools.vanish.see")
     }
 
+    /// Whether the entity `id` is a player the staff tools vanished.
+    pub fn vanished_entity(&self, id: u32) -> bool {
+        self.guests
+            .iter()
+            .any(|g| g.entity_id as u32 == id && self.staff_vanished(g.uuid))
+    }
+
+    /// The node-hidden players guest `conn` may see, kept where the other hubs read it too.
+    pub fn set_node_sight(&mut self, conn: u32, sees: crate::fast_hash::FxHashSet<u128>) {
+        self.lan.shared.set_node_sight(conn, &sees);
+        let _ = self.update_guest(conn, |g| {
+            if g.tracker.set_sees_hidden(sees) {
+                // Its entity pairs are checked again on the next sweep.
+                g.moved = true;
+            }
+        });
+    }
+
     /// Takes a departed player's list entry and entity from those who were shown it: a viewer
-    /// it was hidden from hears nothing, not even its ids. A viewer in another hub is told only
-    /// by level: the roster has no node grants, so this fails closed.
+    /// it was hidden from hears nothing, not even its ids. A viewer in another hub is told
+    /// by its level, or by the node grant its hub shared.
     fn send_player_gone(&self, uuid: u128, entity_id: i32) {
         let info = C::PlayerInfoRemove(play::PlayerInfoRemove { uuids: vec![uuid] });
         let entity = C::RemoveEntities(play::RemoveEntities {
@@ -2475,6 +2493,8 @@ impl Hub {
                 .hidden
                 .get(&uuid)
                 .is_none_or(|&level| other.permission >= level)
+                || (self.node_hidden.contains_key(&uuid)
+                    && self.lan.shared.sees_by_node(other.conn, uuid))
             {
                 other.sender.send(info.to_vec());
                 other.sender.send(entity.to_vec());
