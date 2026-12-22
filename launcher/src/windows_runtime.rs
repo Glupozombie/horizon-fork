@@ -134,6 +134,14 @@ fn same_file(from: &Path, to: &Path) -> bool {
     }
 }
 
+/// Whether `to` still holds what was copied from `from`: a copy keeps the length and write time.
+fn same_copy(from: &Path, to: &Path) -> bool {
+    matches!(
+        (facts(from), facts(to)),
+        (Ok(source), Ok(copy)) if source.size == copy.size && source.written == copy.written
+    )
+}
+
 fn plain_directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     // A replaced runtime slot or game folder must never redirect cleanup to player data.
@@ -143,24 +151,20 @@ fn plain_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Publish `from` in the slot at `to`, leaving it alone when the same file object is already
-/// there: a repeated launch has nothing to rewrite, so nothing wakes the virus scanner either.
+/// Link `from` into the slot at `to`, copying where the filesystem refuses a link (another volume,
+/// exFAT). The same file object already there is left alone: a repeated launch has nothing to
+/// rewrite, so nothing wakes the virus scanner either. A copy has an object of its own, so such a
+/// slot is written afresh on every launch.
 fn place(from: &Path, to: &Path) -> io::Result<()> {
     if same_file(from, to) {
         return Ok(());
     }
-    relink(from, to)
-}
-
-/// Link `from` to `to`, copying where the filesystem refuses a link (another volume, exFAT). The
-/// copy has an object of its own, so such a slot is written afresh on every launch.
-fn relink(from: &Path, to: &Path) -> io::Result<()> {
     replace(to, |temp| {
         fs::hard_link(from, temp).or_else(|_| fs::copy(from, temp).map(|_| ()))
     })
 }
 
-// Rename a fresh link rather than write through a previous one, which would reach into the
+// Rename a fresh file rather than write through a previous one, which would reach into the
 // version's own file: the slot name then always holds one complete file.
 fn replace(to: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -265,16 +269,14 @@ fn stage(source: &Path, slot: &Path) -> io::Result<Guard> {
     plain_directory(&game)?;
     let program = game.join(crate::backend::CLIENT);
     let installed = source.join(crate::backend::CLIENT);
-    // A slot that already links the version's own exe has nothing to replace. Every home that
-    // plays this version links the same file, so a game in one of them, or its guard below, would
-    // refuse the write test and fail the Play of another home. Only a slot that must change its
-    // exe asks whether a game still runs it, and does so before the guard below holds the
-    // version's exe, since a linked image answers that too.
-    if !same_file(&installed, &program) {
+    let recorded = serde_json::to_vec(&fs::canonicalize(source)?)?;
+    // The exe is the slot's own copy, never a link: a link is one file in every home, and a game
+    // or guard in one of them would refuse another home's move to a different version.
+    let current = fs::read(slot.join("source.json")).ok().as_deref() == Some(recorded.as_slice())
+        && same_copy(&installed, &program);
+    if !current {
         replaceable(&program)?;
-        // Before that guard opens the version's own exe: the handle shares no write, so it would
-        // refuse this replacement of the slot name itself.
-        relink(&installed, &program)?;
+        replace(&program, |temp| fs::copy(&installed, temp).map(|_| ()))?;
     }
     // Retain the original exe's protection against deletion/rebuild while playing.
     let source_file = fs::OpenOptions::new()
@@ -295,7 +297,6 @@ fn stage(source: &Path, slot: &Path) -> io::Result<Guard> {
             "run-records",
         ],
     )?;
-    let recorded = serde_json::to_vec(&fs::canonicalize(source)?)?;
     if fs::read(slot.join("source.json")).ok().as_deref() != Some(recorded.as_slice()) {
         fs::write(slot.join("source.json"), recorded)?;
     }
@@ -470,10 +471,10 @@ mod tests {
         let cmd = redirect_in(cmd, &root.join("run"));
         let guard = prepare_in(&cmd, &root.join("run")).unwrap().unwrap();
         let game = Path::new(cmd.get_program()).parent().unwrap().to_owned();
-        assert!(same_file(
-            &source.join(crate::backend::CLIENT),
-            &game.join(crate::backend::CLIENT)
-        ));
+        // The exe alone is the slot's own copy; everything else is linked.
+        let program = game.join(crate::backend::CLIENT);
+        assert!(!same_file(&source.join(crate::backend::CLIENT), &program));
+        let copied = facts(&program).unwrap().id;
         assert!(same_file(
             &source.join("native-data/mod/table"),
             &game.join("native-data/mod/table")
@@ -487,10 +488,7 @@ mod tests {
         drop(guard);
         drop(prepare_in(&cmd, &root.join("run")).unwrap().unwrap());
         assert_eq!(fs::metadata(&packages).unwrap().last_write_time(), before);
-        assert!(same_file(
-            &source.join(crate::backend::CLIENT),
-            &game.join(crate::backend::CLIENT)
-        ));
+        assert_eq!(facts(&program).unwrap().id, copied);
         assert!(same_file(
             &source.join("native-data/mod/table"),
             &game.join("native-data/mod/table")
@@ -795,24 +793,21 @@ mod tests {
     }
 
     #[test]
-    fn a_home_can_play_while_another_home_runs_the_same_version() {
+    fn a_home_can_play_while_another_home_runs_the_version_it_last_played() {
         let root = std::env::temp_dir().join(format!("horizon-two-homes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let source = root.join("version");
-        fs::create_dir_all(&source).unwrap();
-        fs::copy(
-            Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe"),
-            source.join(crate::backend::CLIENT),
-        )
-        .unwrap();
-        // Without hard links each slot holds a copy of its own and the homes never meet.
-        if fs::hard_link(source.join(crate::backend::CLIENT), root.join("probe.dll")).is_err() {
-            return;
+        for version in ["v1", "v2"] {
+            fs::create_dir_all(root.join(version)).unwrap();
+            fs::copy(
+                Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe"),
+                root.join(version).join(crate::backend::CLIENT),
+            )
+            .unwrap();
         }
-        fs::remove_file(root.join("probe.dll")).unwrap();
-        let command = |name: &str| {
+        let command = |name: &str, version: &str| {
             let home = root.join(name);
             fs::create_dir_all(&home).unwrap();
+            let source = root.join(version);
             let mut cmd = Command::new(source.join(crate::backend::CLIENT));
             cmd.current_dir(&home)
                 .env("HORIZON_HOME", &home)
@@ -820,9 +815,9 @@ mod tests {
             crate::run_leases::mark(&mut cmd, &source);
             redirect_in(cmd, &root.join("run"))
         };
-        let (a, b) = (command("home-a"), command("home-b"));
+        let (a, b) = (command("home-a", "v1"), command("home-b", "v1"));
         assert_ne!(a.get_program(), b.get_program());
-        // Home b has played this version before, so its slot already links the version's exe.
+        // Home b has played this version before, so its slot already holds its exe.
         drop(prepare_in(&b, &root.join("run")).unwrap().unwrap());
         let playing = prepare_in(&a, &root.join("run")).unwrap().unwrap();
         let mut running = Command::new(a.get_program());
@@ -833,13 +828,15 @@ mod tests {
             .stdout(std::process::Stdio::null());
         crate::process::hide_console(&mut running);
         let mut child = running.spawn().unwrap();
-        // Home a plays, so the version's exe is open for running and held by its guard.
-        // The guard must not outlive the assertion: it would block the cleanup below.
-        let second = prepare_in(&b, &root.join("run")).map(drop);
+        // Home a plays v1, so that exe is open for running and held by its guard. Neither guard
+        // of home b may outlive its line: it would block the cleanup below.
+        let same = prepare_in(&b, &root.join("run")).map(drop);
+        let newer = prepare_in(&command("home-b", "v2"), &root.join("run")).map(drop);
         let _ = child.kill();
         child.wait().unwrap();
         drop(playing);
-        assert!(second.is_ok(), "home b refused: {:?}", second.err());
+        assert!(same.is_ok(), "home b refused v1: {:?}", same.err());
+        assert!(newer.is_ok(), "home b refused v2: {:?}", newer.err());
         fs::remove_dir_all(root).unwrap();
     }
 }
