@@ -355,6 +355,11 @@ pub struct Stats {
     pub sections: CacheStats,
     pub heights: CacheStats,
     pub frames: CacheStats,
+    /// Chunk packets written for the hubs' batches (a column counts once a tick).
+    pub bodies: AtomicU64,
+    /// Chunk hashes computed for clients that keep chunks, and references sent (`chunk_ref`).
+    pub ref_hashes: AtomicU64,
+    pub references: AtomicU64,
     /// Frames asked for while another thread was making them.
     pub frame_waits: AtomicU64,
     /// Compression: bodies, bytes in, bytes out, nanoseconds.
@@ -414,7 +419,7 @@ pub fn report() -> String {
         "{{\"policy\":\"{:?}\",\"retaining\":{},\"retained_bytes\":{},\"sections\":{},\"heights\":{},\"frames\":{},\
          \"frame_waits\":{},\"compressions\":{},\"compress_in\":{},\"compress_out\":{},\"compress_ms\":{},\
          \"worker_bytes\":{},\"batches\":{},\"batches_retaining\":{},\"guests\":{},\"guests_overlapping\":{},\
-         \"queued_bytes\":{},\"peak_queued_bytes\":{}}}",
+         \"queued_bytes\":{},\"peak_queued_bytes\":{},\"bodies\":{},\"ref_hashes\":{},\"references\":{}}}",
         Policy::get().gate,
         retaining(),
         retained_bytes(),
@@ -433,6 +438,9 @@ pub fn report() -> String {
         s.guests_overlapping.load(Relaxed),
         s.queued_bytes.load(Relaxed),
         s.peak_queued_bytes.load(Relaxed),
+        g(&s.bodies),
+        g(&s.ref_hashes),
+        g(&s.references),
     )
 }
 

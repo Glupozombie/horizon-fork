@@ -4720,6 +4720,9 @@ impl Hub {
             })
             .collect();
         self.encoder.clear_batch_wire(chunks);
+        super::chunk_cache::stats()
+            .bodies
+            .fetch_add(chunks.len() as u64, Ordering::Relaxed);
         for (i, taken, far, batch) in batches {
             let g = &self.guests[i];
             let keys = taken

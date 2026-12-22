@@ -8,7 +8,7 @@
 //! so a hash holds while the column has the same sections and the same neighbour mask: it is
 //! computed once per version and shared by every player, and nothing has to invalidate it.
 
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering};
 
 use horizon_protocol::{
     buf::{Codec, List, Writer},
@@ -18,7 +18,7 @@ use horizon_protocol::{
 };
 use xxhash_rust::xxh3::{Xxh3, xxh3_64_with_seed};
 
-use super::chunks::ChunkEncoder;
+use super::{chunk_cache::stats, chunks::ChunkEncoder};
 use crate::{
     chunk::{Chunk, Section},
     fast_hash::{FxHashMap, FxHashSet},
@@ -108,8 +108,6 @@ impl Entry {
 struct Hashes {
     levels: FxHashMap<String, FxHashMap<(i32, i32), Entry>>,
     stored: usize,
-    /// Hashes computed, for the statistics.
-    computed: u64,
 }
 
 /// The server's: shared by every hub and player.
@@ -166,7 +164,7 @@ impl Server {
             after_tags: body.len() - tags.end,
             candidates: encoder.entity_candidates(chunk).into(),
         };
-        hashes.computed += 1;
+        stats().ref_hashes.fetch_add(1, Ordering::Relaxed);
         hashes.stored += 1;
         if hashes.stored.is_multiple_of(SWEEP) {
             for level in hashes.levels.values_mut() {
@@ -178,7 +176,6 @@ impl Server {
             .entry(level.to_owned())
             .or_default()
             .insert((chunk.x, chunk.z), entry);
-        log::debug!("[chunk-ref] {} hashes computed", hashes.computed);
         Some((hash, tags))
     }
 
@@ -217,6 +214,7 @@ impl Server {
         let mut tags = Writer::new();
         List::<BlockEntityInfo>::write(&entities, &mut tags);
         (tags.data.len() <= chunk_ref::MAX_TAGS).then(|| {
+            stats().references.fetch_add(1, Ordering::Relaxed);
             payload(&Message::Reference(
                 chunk_ref::Chunk {
                     x: chunk.x,
