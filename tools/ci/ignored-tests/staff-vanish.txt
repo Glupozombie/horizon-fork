@@ -8,3 +8,4 @@ horizon-client game::lan_actions::tick::building_cache_tests::vanished_guest_doe
 horizon-client game::mace::tests::vanished_guest_cannot_push_a_bystander_with_a_smash lib daily resources
 horizon-client game::lan::spawn_location_hook_tests::vanished_join_sends_no_announcement_or_tab_entry lib daily resources
 horizon-client-lib mobs::tame::tests::a_pet_only_follows_its_owner_after_vanish_ends lib daily resources
+horizon-client game::lan::spawn_location_hook_tests::a_held_arrival_is_in_no_status_answer lib daily resources

@@ -58,7 +58,7 @@ impl Game<'_> {
     }
 
     /// Takes in shared player name/hide changes another hub wrote since this one last looked, and
-    /// refreshes local viewers' `sees_hidden` sets when `node_hidden` changed (before `sync_hidden`
+    /// refreshes local viewers' `sees_hidden` sets when `node_hidden` changed (before `sync_tab_lists`
     /// sends player-list updates, `/list`, or command suggestions).
     pub(in crate::game) fn sync_shared_player_visibility(&mut self) {
         if let Some(host) = self.lan.as_mut() {
@@ -107,7 +107,12 @@ impl Game<'_> {
                 }
             }
             if let Some(host) = self.lan.as_mut() {
-                host.hub.set_node_sight(conn, sees);
+                let _ = host.hub.update_guest(conn, |g| {
+                    if g.tracker.set_sees_hidden(sees) {
+                        // Its entity pairs are checked again on the next sweep.
+                        g.moved = true;
+                    }
+                });
             }
         }
     }

@@ -1,8 +1,13 @@
 //! What a vanished staff member does must not reach players who can't see them.
 use super::*;
+use crate::game::creatures::SpawnSite;
 use crate::game::lan_mobs::view_tests::game_of;
-use horizon_client::lan::{Out, guest::InboxItem};
-use horizon_protocol::packets::{Empty, play, play::Serverbound as S};
+use horizon_client::{
+    lan::{Out, guest::InboxItem},
+    motion::PlayerMotion,
+};
+use horizon_core::geometry::Vec3;
+use horizon_protocol::packets::{Empty, play, play::Clientbound as C, play::Serverbound as S};
 use std::sync::mpsc::Receiver;
 
 fn vanish(game: &mut Game<'_>, uuid: u128) {
@@ -33,6 +38,23 @@ fn a_vanished_guests_own_sounds_reach_no_one() {
     assert_eq!(packets(&received, 3), 0);
 }
 
+/// The play packets `conn` was sent since the last look.
+fn decoded(received: &[(u32, Receiver<Out>)], conn: u32) -> Vec<C> {
+    let rx = &received.iter().find(|r| r.0 == conn).unwrap().1;
+    let bodies = std::iter::from_fn(|| rx.try_recv().ok()).flat_map(|out| match out {
+        Out::Packet(body) => vec![body],
+        Out::Packets(bodies) => bodies,
+        _ => Vec::new(),
+    });
+    bodies
+        .filter_map(|body| {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().ok()?;
+            C::decode(id, reader.rest()).ok()
+        })
+        .collect()
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_sound_bound_to_a_vanished_guest_reaches_no_one() {
@@ -40,21 +62,72 @@ fn a_sound_bound_to_a_vanished_guest_reaches_no_one() {
     let (mut game, received) = game_of(&mut resources, &[(2, "Staff", 8.5), (3, "Guest", 9.5)]);
     game.tick_guests();
     let emitter = game.lan.as_ref().unwrap().hub.guest(2).unwrap().entity_id as u32;
+    let riptide = "minecraft:item.trident.riptide_1";
+    let at = [8.5, 100.0, 8.5];
+    let C::Sound(expected) = game
+        .lan
+        .as_ref()
+        .unwrap()
+        .hub
+        .sound_packet(riptide, at, 1.0, 1.0, 0, 0)
+    else {
+        panic!("a sound packet")
+    };
     for vanished in [false, true] {
         if vanished {
             vanish(&mut game, 2);
         }
-        packets(&received, 3);
+        decoded(&received, 3);
         game.audio.capture = Some(Default::default());
-        let riptide = crate::game::level_sounds::LevelSound::new(
-            "minecraft:item.trident.riptide_1",
-            [8.5, 100.0, 8.5],
-            1.0,
-            1.0,
-        );
-        game.play_bound_sound(riptide, emitter, None);
+        let sound = crate::game::level_sounds::LevelSound::new(riptide, at, 1.0, 1.0);
+        game.play_bound_sound(sound, emitter, None);
         game.lan_broadcast_effects();
-        assert_eq!(packets(&received, 3) == 0, vanished, "vanished {vanished}");
+        let heard = decoded(&received, 3).into_iter().any(|p| match p {
+            C::Sound(p) => p.sound == expected.sound,
+            C::SoundEntity(p) => p.sound == expected.sound,
+            _ => false,
+        });
+        assert_eq!(heard, !vanished, "vanished {vanished}");
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_vanished_guests_riptide_spin_hits_no_mob() {
+    for vanished in [false, true] {
+        let mut resources = None;
+        let (mut game, received) =
+            game_of(&mut resources, &[(2, "Staff", 8.5), (3, "Guest", 9.5)]);
+        game.tick_guests();
+        let zombie = game
+            .spawn_mob("minecraft:zombie", [8.5, 100.0, 8.5], true, SpawnSite::Raw)
+            .unwrap();
+        let health = |game: &Game<'_>| game.mobs.iter().find(|m| m.id == zombie).unwrap().health;
+        let full = health(&game);
+        if vanished {
+            vanish(&mut game, 2);
+        }
+        let mut body = PlayerMotion::new(game.motion, Vec3::new(8.5, 100.0, 8.5)).unwrap();
+        body.entity_id = game.lan.as_ref().unwrap().hub.guest(2).unwrap().entity_id;
+        body.auto_spin_attack_ticks = 10;
+        body.auto_spin_attack_dmg = 8.0;
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(2, |g| {
+                g.position = [8.5, 100.0, 8.5];
+                g.motion = Some(Box::new(body));
+            })
+            .unwrap();
+        decoded(&received, 3);
+        game.as_guest(2, |game| game.server_spin_attack()).unwrap();
+        game.lan_broadcast_effects();
+        let particles = decoded(&received, 3)
+            .iter()
+            .any(|p| matches!(p, C::LevelParticles(_)));
+        assert_eq!(health(&game) < full, !vanished, "vanished {vanished}");
+        assert_eq!(particles, !vanished, "vanished {vanished}");
     }
 }
 

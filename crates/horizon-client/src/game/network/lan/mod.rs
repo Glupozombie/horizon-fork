@@ -3442,7 +3442,7 @@ impl Game<'_> {
             let mut colliders = std::mem::take(&mut host.hub.entity_colliders);
             self.guest_entity_collisions(&mut colliders);
             let spawn = self.world_spawn_position();
-            // Pull shared cross-region hides before `tick_level`'s `sync_hidden`, so local
+            // Pull shared cross-region hides before `tick_level`'s `sync_tab_lists`, so local
             // viewers' `sees_hidden` sets are refreshed before player-list packets go out.
             self.sync_shared_player_visibility();
             let events = {
@@ -8348,6 +8348,35 @@ mod spawn_location_hook_tests {
         }
     }
 
+    /// A player a proxy holds is not placed, so its login hooks, which may hide it, have not run.
+    #[test]
+    #[ignore = "daily"]
+    fn a_held_arrival_is_in_no_status_answer() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            let address = "127.0.0.1:1".parse().unwrap();
+            assert!(hub.lan.shared.try_admit(address, 12, "guest12").is_none());
+            hub.update_guest(12, |g| {
+                g.placed = false;
+                g.held = true;
+            })
+            .unwrap();
+            let online = |game: &crate::game::Game<'_>| {
+                let status = game.lan.as_ref().unwrap().hub.lan.shared.status_json();
+                let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+                status["players"]["online"].as_u64()
+            };
+            game.announce_guest_joined(12, None);
+            assert_eq!(online(game), Some(0));
+            // What placing the arrival does (`arrival_placed`).
+            game.announce_login(12, "guest12");
+            // Any change of names builds the next answer anew.
+            let hub = &game.lan.as_ref().unwrap().hub;
+            hub.lan.shared.change_names(0, 99, |_| {});
+            assert_eq!(online(game), Some(1));
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn vanished_join_sends_no_announcement_or_tab_entry() {
@@ -8362,6 +8391,9 @@ mod spawn_location_hook_tests {
                 let hub = &mut game.lan.as_mut().unwrap().hub;
                 hub.update_guest(12, |g| g.sender = PlayerSender::new(tx, Arc::default()));
                 hub.update_guest(13, |g| g.placed = false);
+                // The players' own entries, which their joins sent.
+                hub.end_tick();
+                let _ = crate::game::native_stations_tests::sent(&rx);
                 assert!(game.player(13).is_none());
                 // The spawn search can choose a neighbouring chunk. Placement
                 // waits for the 7x7 square around that result.
@@ -8377,7 +8409,7 @@ mod spawn_location_hook_tests {
 
                 let hub = &game.lan.as_ref().unwrap().hub;
                 assert!(hub.guest(13).unwrap().placed);
-                assert!(hub.guest(12).unwrap().tab_hidden.contains(&13));
+                assert!(!hub.guest(12).unwrap().sender.has_tab_entry(13));
                 for packet in crate::game::native_stations_tests::sent(&rx) {
                     assert!(!matches!(packet, C::SystemChat(_) | C::PlayerInfoUpdate(_)));
                 }
