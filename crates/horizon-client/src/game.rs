@@ -8344,17 +8344,45 @@ impl Game<'_> {
         if self.world.modified.is_empty() {
             return;
         }
+        let now = Instant::now();
+        // `saveChunkIfNeeded` saves only a LevelChunk, so a lit one; a column still
+        // waiting for its light keeps its queue entry.
+        let chunks = &self.world.chunks;
+        let due = self.world.modified.due(
+            now,
+            |key| chunks.contains_key(&key),
+            |key| chunks.get(&key).is_some_and(|c| c.lit),
+        );
+        let save = Arc::clone(&self.save);
+        if due.is_empty() {
+            save.eager_budget()
+                .release(&mut self.world.modified.eager_region);
+            return;
+        }
+        let room = || Instant::now() < deadline && save.active_chunk_writes() < 128;
+        if !room() {
+            return;
+        }
+        // A level ticked by regions has one budget for them and this game together;
+        // without regions this game's 20 are the level's.
+        let grant = (self.regions.worker || self.has_active_resident_regions()).then(|| {
+            let queued = self.world.modified.ready_len();
+            save.eager_budget().claim(
+                &mut self.world.modified.eager_region,
+                due.len(),
+                queued,
+                now,
+                self.clock.tick_duration(),
+            )
+        });
+        let limit = grant.map_or(due.len(), |grant| grant.saves);
+        if limit == 0 {
+            return;
+        }
         // The records queued below carry this batch's live villager claim snapshot directly,
         // without mutating a shared global slot across concurrent regions.
         let poi_claims = self.poi_claim_snapshot();
         let abandoned = self.regions.abandoned.clone();
-        let mut modified = std::mem::take(&mut self.world.modified);
-        let save = Arc::clone(&self.save);
-        let loaded: horizon_client::fast_hash::FxHashSet<_> = modified
-            .iter()
-            .copied()
-            .filter(|key| self.world.chunks.contains_key(key))
-            .collect();
         let provenance_sink = self
             .provenance_on()
             .then(|| {
@@ -8363,59 +8391,55 @@ impl Game<'_> {
                     .and_then(|host| host.hub.provenance().map(|sink| (sink, host.hub.ticks)))
             })
             .flatten();
-        modified.save_eagerly(
-            Instant::now(),
-            || Instant::now() < deadline && save.active_chunk_writes() < 128,
-            |key| loaded.contains(&key),
-            |key| {
-                // `saveChunkIfNeeded` saves only a LevelChunk, so a lit one; a
-                // column still waiting for its light keeps its queue entry.
-                if self.world.chunks.get(&key).is_none_or(|c| !c.lit) {
-                    return false;
-                }
-                // Stamp and snapshot provenance before `with_entities` captures the chunk for disk,
-                // and defer publishing `Pass::Save` until the writer thread durably persists the
-                // chunk so a queued or failed write cannot seal the ledger ahead of disk.
-                let on_persisted: Option<Box<dyn FnOnce() + Send>> =
-                    provenance_sink.as_ref().and_then(|(sink, tick)| {
-                        let census = self.collect_chunk_provenance([key])?;
-                        if census.is_empty() {
-                            return None;
-                        }
-                        let sink = Arc::clone(sink);
-                        let tick = *tick;
-                        Some(Box::new(move || {
-                            for (place, held) in &census {
-                                sink.census(&horizon_core::provenance::Census {
-                                    tick,
-                                    pass: horizon_core::provenance::Pass::Save,
-                                    place: *place,
-                                    held,
-                                });
-                            }
-                        }) as Box<dyn FnOnce() + Send>)
-                    });
-                let Some(chunk) = self.world.chunks.get(&key) else {
-                    return false;
-                };
-                let chunks = self.with_entities([chunk]);
-                match save.save_later_with_poi_claims_on_persisted(
-                    &chunks,
-                    self.pack.assets.registry,
-                    world_biomes!(self),
-                    abandoned.as_deref(),
-                    Some(poi_claims.clone()),
-                    on_persisted,
-                ) {
-                    Ok(_) => true,
-                    Err(e) => {
-                        log::warn!("Horizon: failed to save changed chunks: {e}");
-                        false
+        let mut saved = 0;
+        for key in due {
+            if saved == limit || !room() {
+                break;
+            }
+            // Stamp and snapshot provenance before `with_entities` captures the chunk for disk,
+            // and defer publishing `Pass::Save` until the writer thread durably persists the
+            // chunk so a queued or failed write cannot seal the ledger ahead of disk.
+            let on_persisted: Option<Box<dyn FnOnce() + Send>> =
+                provenance_sink.as_ref().and_then(|(sink, tick)| {
+                    let census = self.collect_chunk_provenance([key])?;
+                    if census.is_empty() {
+                        return None;
                     }
+                    let sink = Arc::clone(sink);
+                    let tick = *tick;
+                    Some(Box::new(move || {
+                        for (place, held) in &census {
+                            sink.census(&horizon_core::provenance::Census {
+                                tick,
+                                pass: horizon_core::provenance::Pass::Save,
+                                place: *place,
+                                held,
+                            });
+                        }
+                    }) as Box<dyn FnOnce() + Send>)
+                });
+            let Some(chunk) = self.world.chunks.get(&key) else {
+                continue;
+            };
+            let chunks = self.with_entities([chunk]);
+            match save.save_later_with_poi_claims_on_persisted(
+                &chunks,
+                self.pack.assets.registry,
+                world_biomes!(self),
+                abandoned.as_deref(),
+                Some(poi_claims.clone()),
+                on_persisted,
+            ) {
+                Ok(_) => {
+                    self.world.modified.saved(key, now);
+                    saved += 1;
                 }
-            },
-        );
-        self.world.modified = modified;
+                Err(e) => log::warn!("Horizon: failed to save changed chunks: {e}"),
+            }
+        }
+        if let Some(grant) = grant {
+            save.eager_budget().refund(grant, limit - saved);
+        }
     }
     fn preview_loading_overlay(&self, desired_ms: u32) -> bool {
         if desired_ms == 0

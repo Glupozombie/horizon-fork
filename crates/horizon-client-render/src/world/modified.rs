@@ -35,6 +35,9 @@ pub struct ModifiedChunks {
     heap: BinaryHeap<Reverse<(Instant, u64, Key)>>,
     sequence: u64,
     next_save: FxHashMap<Key, Instant>,
+    /// This queue's place among the regions that share its level's eager saves, kept for
+    /// the budget they share.
+    pub eager_region: Option<u64>,
 }
 impl Deref for ModifiedChunks {
     type Target = FxHashSet<Key>;
@@ -133,35 +136,30 @@ impl ModifiedChunks {
             }
         }
     }
-    /// `ChunkMap.saveChunksEagerly` / `saveChunkIfNeeded`. `available` checks
-    /// both haveTime and activeChunkWrites before EACH candidate; `save` takes
-    /// an immutable snapshot and queues it. Failed submissions stay dirty.
-    /// Chunks still in cooldown leave the ready queue for the wake heap, so
-    /// later passes visit only due chunks.
-    pub fn save_eagerly(
+    /// The chunks `ChunkMap.saveChunksEagerly` would save now, in queue order, 20 at most.
+    /// `loaded` chunks that are not `ready` keep their place in the queue. Queue entries of
+    /// chunks no longer loaded or dirty go, and chunks still in cooldown leave the ready
+    /// queue for the wake heap, so later passes visit only due chunks.
+    pub fn due(
         &mut self,
         now: Instant,
-        mut available: impl FnMut() -> bool,
         mut loaded: impl FnMut(Key) -> bool,
-        mut save: impl FnMut(Key) -> bool,
-    ) {
+        mut ready: impl FnMut(Key) -> bool,
+    ) -> Vec<Key> {
         self.wake_due(now);
         self.compact_heap_if_bloated();
-        let mut saved = 0;
+        let mut due = Vec::new();
         let mut remove = Vec::new();
         let mut park = Vec::new();
         for (&sequence, &key) in &self.order {
-            if saved == 20 || !available() {
+            if due.len() == 20 {
                 break;
             }
             if !loaded(key) || !self.dirty.contains(&key) {
                 remove.push((sequence, key));
             } else if self.next_save.get(&key).is_none_or(|&at| now >= at) {
-                if save(key) {
-                    self.dirty.remove(&key);
-                    self.next_save.insert(key, now + COOLDOWN);
-                    remove.push((sequence, key));
-                    saved += 1;
+                if ready(key) {
+                    due.push(key);
                 }
             } else {
                 park.push((sequence, key));
@@ -177,6 +175,38 @@ impl ModifiedChunks {
             // The park branch only runs while a cooldown is in force.
             if let Some(&wake) = self.next_save.get(&key) {
                 self.park(key, sequence, wake);
+            }
+        }
+        due
+    }
+    /// The chunks in the ready queue, as [`Self::due`] last left it.
+    pub fn ready_len(&self) -> usize {
+        self.order.len()
+    }
+    /// A chunk of [`Self::due`] was queued for writing: it is clean and in cooldown.
+    pub fn saved(&mut self, key: Key, now: Instant) {
+        self.dirty.remove(&key);
+        self.next_save.insert(key, now + COOLDOWN);
+        if let Some(sequence) = self.queued.remove(&key) {
+            self.order.remove(&sequence);
+        }
+    }
+    /// `ChunkMap.saveChunksEagerly` / `saveChunkIfNeeded` over [`Self::due`]. `available`
+    /// checks both haveTime and activeChunkWrites before EACH candidate; `save` takes an
+    /// immutable snapshot and queues it. Failed submissions stay dirty.
+    pub fn save_eagerly(
+        &mut self,
+        now: Instant,
+        mut available: impl FnMut() -> bool,
+        loaded: impl FnMut(Key) -> bool,
+        mut save: impl FnMut(Key) -> bool,
+    ) {
+        for key in self.due(now, loaded, |_| true) {
+            if !available() {
+                break;
+            }
+            if save(key) {
+                self.saved(key, now);
             }
         }
     }

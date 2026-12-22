@@ -20,6 +20,8 @@ pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;
 mod conversion;
+mod eager_budget;
+pub use eager_budget::{EagerBudget, EagerGrant};
 pub use conversion::{decode_rest_strict, decode_saved_full_strict};
 pub mod far_changes;
 mod far_lod;
@@ -3817,6 +3819,8 @@ pub struct SaveDir {
     /// chunk in this set. A successful entity read refreshes what a chunk
     /// holds, and a save of entities adds its chunk.
     entity_records: Arc<Mutex<HashSet<(i32, i32)>>>,
+    /// The eager saves a tick that the level's regions share ([`Self::eager_budget`]).
+    eager_budget: EagerBudget,
 }
 pub(crate) fn intern_saved_fluids(root: &NamedTag) {
     if let Some(Tag::List(entities)) = root.tag.get("block_entities") {
@@ -4018,6 +4022,10 @@ impl SaveDir {
         self.backend.as_deref().and_then(Backend::storage_failure)
     }
 
+    /// The eager chunk saves a tick that the level's regions share.
+    pub fn eager_budget(&self) -> &EagerBudget {
+        &self.eager_budget
+    }
     pub fn check_storage(&self) -> Result<()> {
         self.storage_failure()
             .map_or(Ok(()), |error| Err(StorageFailed(error.to_owned()).into()))
@@ -4064,6 +4072,7 @@ impl SaveDir {
             block_entities: Arc::default(),
             failed_entity_reads: Default::default(),
             entity_records: Default::default(),
+            eager_budget: Default::default(),
         }
     }
     /// Mark this as a server-owned world save, not a remote cache.
