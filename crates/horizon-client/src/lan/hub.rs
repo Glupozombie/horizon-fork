@@ -1313,7 +1313,6 @@ impl Hub {
         config: HubConfig,
         loop_context: Arc<LoopContext>,
     ) -> Self {
-        lan.shared.chunk_refs.set_seed(config.seed);
         let chat_type = sync
             .id("minecraft:chat_type", "minecraft:chat")
             .unwrap_or(0);
@@ -4242,6 +4241,8 @@ impl Hub {
         let protos = |x, z| streaming.and_then(|s| s.proto_sections(x, z));
         // Columns a client that keeps chunks is sent in full: their hashes are wanted.
         let mut hashed = crate::fast_hash::FxHashSet::default();
+        // Of those, the ones a returning client is sent, which it may turn out to hold.
+        let mut returning = crate::fast_hash::FxHashSet::default();
         let batches: Vec<_> = batches
             .into_iter()
             .map(|(i, batch)| {
@@ -4261,8 +4262,11 @@ impl Hub {
                                     Some(body) => Body::Saved(body.into()),
                                     None => {
                                         let j = columns.add(chunk);
-                                        if holds.is_some() {
+                                        if let Some(holds) = &holds {
                                             hashed.insert(j);
+                                            if !holds.is_empty() {
+                                                returning.insert(j);
+                                            }
                                         }
                                         Body::Level(j)
                                     }
@@ -4330,7 +4334,11 @@ impl Hub {
         self.encoder.warm(chunks);
         // A column one batch takes keeps its own buffer. One that several take is
         // copied into shared storage once, and each batch queues a reference to it.
-        let bodies = self.encoder.bodies_with(chunks, world, &protos);
+        returning
+            .retain(|&j| columns.uses[j] == 1 && !self.encoder.in_zone((chunks[j].x, chunks[j].z)));
+        let bodies = self
+            .encoder
+            .bodies_sending(chunks, world, &protos, returning);
         super::chunk_cache::stats()
             .body_ns
             .fetch_add(encoding.elapsed().as_nanos() as u64, Ordering::Relaxed);

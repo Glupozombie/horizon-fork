@@ -1139,6 +1139,8 @@ impl Prepared {
 /// another thread is still writing is waited for (`OnceLock::get_or_init`).
 struct Bodies {
     columns: Vec<Prepared>,
+    /// Columns that may not be sent: whoever sends one compresses it.
+    later: crate::fast_hash::FxHashSet<usize>,
     next: AtomicUsize,
     done: Vec<OnceLock<std::sync::Mutex<Vec<u8>>>>,
 }
@@ -1154,7 +1156,9 @@ impl Bodies {
                 let body = column.write();
                 // Compression is the other big cost of a column: do it here, on every core,
                 // not on each connection's writer thread.
-                super::conn::precompress(&body);
+                if !self.later.contains(&i) {
+                    super::conn::precompress(&body);
+                }
                 std::sync::Mutex::new(body)
             });
         }
@@ -2194,6 +2198,18 @@ impl ChunkEncoder {
         world: &crate::world::World,
         protos: &dyn Fn(i32, i32) -> Option<SectionMask>,
     ) -> Vec<Vec<u8>> {
+        self.bodies_sending(chunks, world, protos, Default::default())
+    }
+
+    /// [`Self::bodies_with`], leaving the columns at `later` uncompressed: each goes to one
+    /// client that may hold it already and be sent a reference instead.
+    pub(super) fn bodies_sending(
+        &self,
+        chunks: &[&Chunk],
+        world: &crate::world::World,
+        protos: &dyn Fn(i32, i32) -> Option<SectionMask>,
+        later: crate::fast_hash::FxHashSet<usize>,
+    ) -> Vec<Vec<u8>> {
         let columns: Vec<Prepared> = chunks
             .iter()
             .map(|c| self.prepare(c, &world.block_entities, self.around(c, world, protos)))
@@ -2209,6 +2225,7 @@ impl ChunkEncoder {
         let job = Arc::new(Bodies {
             done: columns.iter().map(|_| OnceLock::new()).collect(),
             columns,
+            later,
             next: AtomicUsize::new(0),
         });
         pool.post(Job::Bodies(job.clone()));

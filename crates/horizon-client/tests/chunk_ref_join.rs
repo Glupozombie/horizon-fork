@@ -65,6 +65,9 @@ impl Host {
             ..NetConfig::loopback(0, "Chunk references".into(), 8)
         };
         let lan = Lan::start_with(sync.clone(), net).unwrap();
+        let world_dir =
+            std::env::temp_dir().join(format!("horizon-chunk-join-{}", std::process::id()));
+        lan.shared.chunk_refs.open(&world_dir);
         let encoder = ChunkEncoder::new(
             ["minecraft:air", "minecraft:stone"].map(|n| (Arc::<str>::from(n), false)),
             &horizon_protocol::registry::Builtin::default(),

@@ -15,6 +15,7 @@
 
 use std::{
     hash::Hash,
+    path::Path,
     sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering},
 };
 
@@ -24,7 +25,8 @@ use horizon_protocol::{
     chunk_ref::{self, Message},
     packets::{configuration::CustomPayload, play},
 };
-use xxhash_rust::xxh3::{Xxh3, xxh3_64_with_seed};
+use sha2::{Digest, Sha256};
+use xxhash_rust::xxh3::Xxh3;
 
 use super::{chunk_cache::stats, chunks::ChunkEncoder};
 use crate::{
@@ -46,6 +48,10 @@ const MAX_COLUMNS: usize = 1 << 17;
 pub struct Holds(Mutex<FxHashSet<u64>>);
 
 impl Holds {
+    /// Whether the client holds nothing of this world.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
     fn has(&self, hash: u64) -> bool {
         self.0.lock().unwrap().contains(&hash)
     }
@@ -148,20 +154,51 @@ struct Hashes {
     stored: usize,
 }
 
+/// The file in the world folder holding the random bytes that name the world to its clients.
+const ID_FILE: &str = "horizon_chunk_cache.id";
+
+/// The world's random bytes, made on first use. A world that cannot keep them names itself
+/// anew each start, which only costs its clients their cached chunks.
+fn identity(root: &Path) -> [u8; 16] {
+    let path = root.join(ID_FILE);
+    if let Some(id) = std::fs::read(&path).ok().and_then(|b| b.try_into().ok()) {
+        return id;
+    }
+    let mut id = [0; 16];
+    getrandom::fill(&mut id).expect("OS random generator");
+    if let Err(e) = std::fs::create_dir_all(root).and_then(|()| std::fs::write(&path, id)) {
+        log::warn!("[chunk-cache] {}: {e}", path.display());
+    }
+    id
+}
+
+fn derive(label: &str, id: &[u8; 16]) -> u64 {
+    let digest = Sha256::new()
+        .chain_update(label)
+        .chain_update(id)
+        .finalize();
+    u64::from_le_bytes(digest[..8].try_into().unwrap())
+}
+
 /// The server's: shared by every hub and player.
 #[derive(Default)]
 pub struct Server {
-    /// What names the world to clients, and the hashes' key, both from the seed.
+    /// What names the world to clients, and the hashes' key. Neither says anything about the
+    /// seed, which clients are never told.
     world: OnceLock<(u64, u64)>,
     hashes: Mutex<Hashes>,
 }
 
 impl Server {
-    pub fn set_seed(&self, seed: i64) {
-        let seed = seed.to_le_bytes();
-        let _ = self
-            .world
-            .set((xxh3_64_with_seed(&seed, 1), xxh3_64_with_seed(&seed, 2)));
+    /// Name the world saved at `root`; until then no client is asked what it holds.
+    pub fn open(&self, root: &Path) {
+        self.world.get_or_init(|| {
+            let id = identity(root);
+            (
+                derive("horizon:chunk_cache/world", &id),
+                derive("horizon:chunk_cache/key", &id),
+            )
+        });
     }
 
     /// What names the world in the query.
@@ -324,7 +361,8 @@ mod tests {
         let biomes = ["a".to_owned(), "b".to_owned()];
         let encoder = ChunkEncoder::new(states, &Builtin::default(), &biomes, &biomes);
         let server = Server::default();
-        server.set_seed(5);
+        let root = std::env::temp_dir().join(format!("horizon-chunk-ref-{}", std::process::id()));
+        server.open(&root);
         let world = World::new(horizon_world::registry::BlockStateId(0), 0);
         let mut chunk = Chunk::empty(2, -7);
         chunk.set(1, 4, 1, 1);
@@ -392,6 +430,21 @@ mod tests {
         drop(loaded);
         edited.set(5, 4, 5, 1);
         assert!(!unchanged(&edited, around), "loaded again, changed");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_world_keeps_its_name_and_two_worlds_differ() {
+        let root = std::env::temp_dir().join(format!("horizon-chunk-id-{}", std::process::id()));
+        let name = |dir: &str| {
+            let server = Server::default();
+            server.open(&root.join(dir));
+            server.world().unwrap()
+        };
+        let first = name("a");
+        assert_eq!(name("a"), first, "after a restart");
+        assert_ne!(name("b"), first);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
