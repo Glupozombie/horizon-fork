@@ -652,6 +652,7 @@ fn heal_and_motion_hooks_receive_live_entity_view() {
         let view = horizon_client::health::LiveEntityView::mob(&mob, loop_ctx.attributes());
 
         // Both generations of each hook run at the game's call sites.
+        crate::entry::install_client_hooks();
         let (mut amount, mut cancel) = (2.0, false);
         horizon_client::hunger::fire_living_heal(&loop_ctx, mob.id, &view, &mut amount, &mut cancel);
         assert_eq!(amount, 6.0, "(2 + 1) from the old hook, doubled by the new");

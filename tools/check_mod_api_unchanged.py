@@ -781,7 +781,7 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
     hooks = added_catalog_hooks(base_dir, head_dir) if HOOK_CATALOG in changed else set()
     if HOOK_CATALOG in changed and not hooks:
         return nothing
-    bumped = set() if hooks else noted_bumped_hooks(base_dir, head_dir, base_root, head_root, base_revision)
+    bumped = noted_bumped_hooks(base_dir, head_dir, base_root, head_root, base_revision)
     notes_revised = False
     if "hook-notes.md" in changed:
         revisions = load_note_updates(Path(head_root or ROOT) / NOTE_UPDATES)
@@ -825,6 +825,13 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
             return nothing
         head, shared = guest_wire_without_shared_items(head, base)
         calls.update(held_calls)
+        if bumped and (hooks or calls or handlers):
+            # A version bump beside additions: the bumped hooks' arms go on both sides.
+            head, found_head = guest_wire_without_named_hooks(head, bumped)
+            base, found_base = guest_wire_without_named_hooks(base, bumped)
+            if found_head != bumped or found_base != bumped:
+                return nothing
+            explained_bumped = bumped
         if hooks:
             try:
                 native_records = hook_records(head_dir / NATIVE_HOOK_RECORDS)
@@ -835,13 +842,6 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
             if calls:
                 base = records_in_order(base)
         elif calls or handlers:
-            if bumped:
-                # A version bump that also adds calls: the bumped hooks' arms go on both sides.
-                head, found_head = guest_wire_without_named_hooks(head, bumped)
-                base, found_base = guest_wire_without_named_hooks(base, bumped)
-                if found_head != bumped or found_base != bumped:
-                    return nothing
-                explained_bumped = bumped
             head, base = records_in_order(head), records_in_order(base)
             explained = head
         elif bumped:
