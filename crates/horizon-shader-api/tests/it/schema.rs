@@ -1107,6 +1107,33 @@ fn the_entity_surface_key_is_read() {
     assert!(surface("surface = true\n"));
 }
 
+/// `[material] translucent_surface`: off unless the material stage sets it, and a key of
+/// [material] alone, as `surface_material` and `surface_albedo` are.
+#[test]
+fn the_translucent_surface_key_is_read_in_material_only() {
+    let surface = |keys: &str| {
+        let text = format!("{SMALLEST}[material]\nfile = \"m.wgsl\"\n{keys}");
+        Manifest::parse(&text).unwrap().translucent_surface
+    };
+    assert!(!Manifest::parse(SMALLEST).unwrap().translucent_surface);
+    assert!(!surface(""));
+    assert!(!surface("translucent_surface = false\n"));
+    assert!(surface("translucent_surface = true\n"));
+    for stage in [
+        "[entity]\nfile = \"e.wgsl\"\n",
+        "[tonemap]\nfile = \"t.wgsl\"\n",
+        "[[post]]\nfile = \"b.wgsl\"\n",
+        "[sky]\nfile = \"s.wgsl\"\n",
+    ] {
+        let text = format!("{SMALLEST}{stage}translucent_surface = true\n");
+        let error = Manifest::parse(&text).unwrap_err().to_string();
+        assert!(
+            error.contains("are keys of [material] only"),
+            "{stage}: {error}"
+        );
+    }
+}
+
 /// `[entity] hand`: overlay unless the entity stage sets scene; refused elsewhere or unknown.
 #[test]
 fn the_entity_hand_key_is_read_and_checked() {
@@ -1296,6 +1323,10 @@ fn ray_tracing_is_a_key_for_a_pack_with_a_post_pass_or_a_material_stage() {
         let e = Manifest::parse(&format!("{SMALLEST}{list}")).unwrap_err();
         assert!(e.to_string().contains(message), "{e}");
     }
+    // `block_at` reads the material ids too: a post-only pack with `blocks` may declare them.
+    let blocks = Manifest::parse(&format!("blocks = true\n{SMALLEST}{materials}")).unwrap();
+    assert!(blocks.blocks && blocks.material.is_none());
+    assert_eq!(blocks.sprite_materials(sprites), [(5, 7)]);
     // `trace` is a name like any other for a pack that doesn't ask.
     let named = SMALLEST.replace(
         "[[post]]\n",
