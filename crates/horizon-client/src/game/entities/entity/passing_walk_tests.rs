@@ -1,4 +1,4 @@
-use super::{Entity, EntityHandle, with_entity};
+use super::{Entity, EntityHandle};
 use crate::game::native_entity_refs::tests::with_game;
 use horizon_core::geometry::Vec3;
 

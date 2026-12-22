@@ -22,7 +22,11 @@ fn a_moves_sweeps_stay_within_the_cells_asked_about() {
         let mut coord = |scale: f64| {
             let v = (next() - 0.5) * scale;
             // Some on cell faces, where a sweep's clamping matters.
-            if case % 4 == 0 { v.round() + size / 2.0 } else { v }
+            if case % 4 == 0 {
+                v.round() + size / 2.0
+            } else {
+                v
+            }
         };
         let from = Vec3::new(coord(40.0), coord(40.0), coord(40.0));
         let reach = [0.0, 0.5, 3.0, 9.0][case % 4];
