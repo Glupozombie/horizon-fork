@@ -39,7 +39,7 @@ pub enum Design {
     Atlas,
     /// The Journal's days in the Shelf's light room, as prints on cards.
     Scrapbook,
-    /// The Scrapbook at night: its column plain, with Play at the top.
+    /// The Scrapbook's cards in glass over the Skyline's sunset, Play at the column's top.
     ScrapbookDark,
     /// The Journal's days in glass over the Dock's sunset.
     Nightfall,
@@ -91,7 +91,9 @@ pub struct Skin {
 /// Play's size, corners and lettering.
 #[derive(Clone, Copy)]
 pub struct PlayShape {
+    /// The least it takes; with `grow`, all the room there is.
     pub width: f32,
+    pub grow: bool,
     pub height: f32,
     pub radius: f32,
     pub size: f32,
@@ -146,19 +148,6 @@ const PROMPT: Skin = Skin {
     corner: 0.,
     font: MONO,
     display: MONO,
-};
-const NIGHT: Skin = Skin {
-    dark: true,
-    page: 0x101116,
-    plate: 0x1c1d24,
-    float: 0x282a33,
-    edge: None,
-    ink: 0xf1f2f6,
-    accent: 0x6b46ff,
-    accent_text: 0xb3a2ff,
-    corner: 22.,
-    font: GEIST,
-    display: BRICOLAGE,
 };
 const SHELF: Skin = Skin {
     dark: false,
@@ -299,7 +288,11 @@ pub fn set_tint(colour: Option<u32>) -> bool {
 /// theme.
 pub fn skin() -> Option<Skin> {
     Some(match current() {
-        Design::Overhaul | Design::Dock | Design::Nightfall | Design::Skyline => return None,
+        Design::Overhaul
+        | Design::Dock
+        | Design::Nightfall
+        | Design::ScrapbookDark
+        | Design::Skyline => return None,
         Design::Workbench | Design::Logbook => WORKBENCH,
         Design::Gazette => GAZETTE,
         Design::Prompt => PROMPT,
@@ -320,20 +313,6 @@ pub fn skin() -> Option<Skin> {
                 accent,
                 accent_text,
                 ..SHELF
-            }
-        }
-        Design::ScrapbookDark => {
-            let Some(tint) = TINT.get() else {
-                return Some(NIGHT);
-            };
-            let tinted = |c| horizon_theme::glass::mix_oklab(tint, c, 0.12);
-            Skin {
-                page: tinted(NIGHT.page),
-                plate: tinted(NIGHT.plate),
-                float: tinted(NIGHT.float),
-                accent: tint,
-                accent_text: Glass::new(tint, 0., 0.).accent_soft,
-                ..NIGHT
             }
         }
         Design::Hotbar => HOTBAR,
@@ -364,6 +343,7 @@ pub fn heading() -> &'static str {
 pub fn play_shape() -> PlayShape {
     let own = PlayShape {
         width: 340.,
+        grow: false,
         height: 64.,
         radius: r(horizon_theme::glass::radius::LARGE),
         size: 18.,
@@ -403,8 +383,13 @@ pub fn play_shape() -> PlayShape {
             ..sized(168., 54., 18.)
         },
         Design::Atlas => sized(214., 50., 17.),
-        Design::Scrapbook | Design::ScrapbookDark => PlayShape {
+        Design::Scrapbook => PlayShape {
             radius: 26.,
+            ..sized(150., 52., 18.)
+        },
+        Design::ScrapbookDark => PlayShape {
+            radius: 18.,
+            grow: true,
             ..sized(150., 52., 18.)
         },
         Design::Nightfall => PlayShape {
@@ -422,7 +407,7 @@ pub fn play_shape() -> PlayShape {
 /// `theme` in the design's colours; as it is when the design keeps the player's.
 pub fn dress(theme: Theme) -> Theme {
     let Some(s) = skin() else {
-        return match TINT.get().filter(|_| current() == Design::Skyline) {
+        return match TINT.get().filter(|_| tinted()) {
             Some(tint) => accented(theme, tint),
             None => theme,
         };

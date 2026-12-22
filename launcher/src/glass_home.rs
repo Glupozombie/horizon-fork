@@ -813,6 +813,7 @@ impl Launcher {
         let group = group
             .id("play-group")
             .group("play-glyph")
+            .when(shape.grow, |d| d.flex_1())
             .when(primary, |d| {
                 d.hover(|s| s.opacity(0.9)).active(|s| s.opacity(0.82))
             });
@@ -824,6 +825,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(8.))
+            .when(shape.grow, |d| d.w_full())
             .child(group)
             .child(more);
         // Don't attach the preparation's Stop to an unrelated download's

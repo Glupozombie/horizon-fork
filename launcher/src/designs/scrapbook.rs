@@ -2,31 +2,25 @@
 //! colour. The column is a card with the newest picture on it, the other instances stand on a
 //! shelf over the days, and what was played on a day is stuck in as large cards.
 //!
-//! At night (`ScrapbookDark`) the cards are dark, and the column has no picture on it: the
-//! instance, then Play, then the rows.
+//! At night (`ScrapbookDark`) the cards are glass over the Skyline's sunset, and only the days
+//! are beside the column: no picture on it, Play as wide as it is, the other instances under the
+//! name.
 use super::*;
 
 fn night() -> bool {
     design::current() == Design::ScrapbookDark
 }
 
-/// What the cards are made of, and the same under the pointer.
-fn paper() -> Hsla {
+/// A card: white paper, or a pane of glass at night.
+fn card(round: f32, inner: impl IntoElement) -> Div {
     match night() {
-        true => ui::color(ui::look().plate),
-        false => gpui::white(),
-    }
-}
-
-fn paper_over() -> Hsla {
-    match design::skin().filter(|_| night()) {
-        Some(skin) => ui::color(skin.float),
-        None => gpui::white().opacity(0.8),
+        true => crate::glass::plate(round).child(div().relative().size_full().child(inner)),
+        false => div().rounded(px(round)).bg(gpui::white()).child(inner),
     }
 }
 
 pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launcher>) -> Div {
-    let width = if l.narrow() { 244. } else { 296. };
+    let width = if l.narrow() { 250. } else { 296. };
     let inner = width - 32.;
     let icon = (l.selected_instance().cloned()).map(|i| l.glass_instance_icon(&i, 48.));
     let side = picture_cache::Look::Fit(l.window_side());
@@ -110,101 +104,39 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                             .bottom(px(-20.))
                             .p(px(4.))
                             .rounded(px(16.))
-                            .bg(paper())
+                            .bg(gpui::white())
                             .child(icon)
                     })),
             )
             .child(name.mt(px(28.))),
     };
     let rail = div().flex_none().h_full().p(px(16.)).pr_0().child(
-        div()
-            .flex()
-            .flex_col()
-            .w(px(width))
-            .h_full()
-            .p(px(16.))
-            .rounded(px(28.))
-            .bg(paper())
-            .child(top)
-            .child(
-                ui::text(13.5, LIGHT, ink::STRONG)
-                    .mt(px(if night() { 10. } else { 2. }))
-                    .child(diary::played(l)),
-            )
-            .child(div().flex().mt(px(14.)).children(play))
-            .child(list)
-            .child(foot.pt(px(8.))),
+        card(
+            28.,
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .p(px(16.))
+                .child(top)
+                .child(
+                    ui::text(13.5, LIGHT, ink::STRONG)
+                        .mt(px(if night() { 10. } else { 2. }))
+                        .child(diary::played(l)),
+                )
+                .child(div().flex().mt(px(14.)).children(play))
+                .child(list)
+                .child(foot.pt(px(8.))),
+        )
+        .w(px(width))
+        .h_full(),
     );
     let head = diary::head(l, cx);
     diary::beside(rail, head, page)
 }
 
 pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> Div {
-    let chosen = home.instance.as_ref().map(|i| i.id.clone());
-    let mut shelf = div()
-        .id("scrap-shelf")
-        .flex()
-        .gap(px(10.))
-        .px(px(28.))
-        .overflow_x_scroll();
-    for i in &home.instances {
-        let on = chosen.as_ref() == Some(&i.id);
-        let icon = l.glass_instance_icon(i, 40.);
-        let el = div()
-            .id(SharedString::from(format!("scrap-{}", i.id)))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .p(px(6.))
-            .pr(px(18.))
-            .rounded(px(22.))
-            .bg(paper().opacity(if on { 1. } else { 0.55 }))
-            .border_2()
-            .border_color(if on {
-                accent()
-            } else {
-                gpui::transparent_black()
-            })
-            .hover(|s| s.bg(paper()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(56.))
-                    .rounded(px(16.))
-                    .bg(ui::color(colour_of(i)))
-                    .child(icon),
-            )
-            .child(
-                div()
-                    .child(
-                        ui::text(14.5, SEMI, 1.)
-                            .whitespace_nowrap()
-                            .child(i.name.clone()),
-                    )
-                    .child(
-                        ui::text(12.5, LIGHT, ink::STRONG).child(instances::play_time(i.played)),
-                    ),
-            );
-        shelf = shelf.child(l.on_instance(el, i, cx));
-    }
-    let new = l.on_new_instance(
-        div()
-            .id("scrap-new")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(px(72.))
-            .rounded(px(22.))
-            .bg(paper().opacity(0.4))
-            .hover(|s| s.bg(paper()))
-            .tooltip(ui::tip(tr("New instance")))
-            .child(ui::icon("plus-sign", 22., white(ink::BODY))),
-        cx,
-    );
+    let shelf = (!night()).then(|| instances_shelf(l, &home, cx));
     let mut book = div().flex().flex_col().gap(px(28.)).px(px(28.));
     let days = diary::days(l, home.worlds);
     if days.is_empty() {
@@ -245,8 +177,13 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                 .h(px(196.))
                 .p(px(16.))
                 .rounded(px(24.))
-                .bg(paper())
-                .when(open, |d| d.hover(|s| s.bg(paper_over())))
+                .when(open, |d| {
+                    let over = match night() {
+                        true => white(0.07),
+                        false => white(0.04),
+                    };
+                    d.hover(|s| s.bg(over))
+                })
                 .child(
                     div()
                         .flex()
@@ -276,7 +213,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                                 ),
                         ),
                 );
-            stuck = stuck.child(entry.on(l, el, cx));
+            stuck = stuck.child(card(24., entry.on(l, el, cx)));
         }
         book = book.child(
             div()
@@ -293,6 +230,76 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
         .gap(px(24.))
         .pt(px(18.))
         .pb(px(28.))
-        .child(shelf.child(new))
+        .children(shelf)
         .child(book)
+}
+
+/// The instances, the chosen one ringed, and a new one at their end.
+fn instances_shelf(l: &mut Launcher, home: &Home, cx: &mut Context<Launcher>) -> Stateful<Div> {
+    let chosen = home.instance.as_ref().map(|i| i.id.clone());
+    let mut shelf = div()
+        .id("scrap-shelf")
+        .flex()
+        .gap(px(10.))
+        .px(px(28.))
+        .overflow_x_scroll();
+    for i in &home.instances {
+        let on = chosen.as_ref() == Some(&i.id);
+        let icon = l.glass_instance_icon(i, 40.);
+        let el = div()
+            .id(SharedString::from(format!("scrap-{}", i.id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .p(px(6.))
+            .pr(px(18.))
+            .rounded(px(22.))
+            .bg(gpui::white().opacity(if on { 1. } else { 0.55 }))
+            .border_2()
+            .border_color(if on {
+                accent()
+            } else {
+                gpui::transparent_black()
+            })
+            .hover(|s| s.bg(gpui::white()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(56.))
+                    .rounded(px(16.))
+                    .bg(ui::color(colour_of(i)))
+                    .child(icon),
+            )
+            .child(
+                div()
+                    .child(
+                        ui::text(14.5, SEMI, 1.)
+                            .whitespace_nowrap()
+                            .child(i.name.clone()),
+                    )
+                    .child(
+                        ui::text(12.5, LIGHT, ink::STRONG).child(instances::play_time(i.played)),
+                    ),
+            );
+        shelf = shelf.child(l.on_instance(el, i, cx));
+    }
+    let new = l.on_new_instance(
+        div()
+            .id("scrap-new")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(72.))
+            .rounded(px(22.))
+            .bg(gpui::white().opacity(0.4))
+            .hover(|s| s.bg(gpui::white()))
+            .tooltip(ui::tip(tr("New instance")))
+            .child(ui::icon("plus-sign", 22., white(ink::BODY))),
+        cx,
+    );
+    shelf.child(new)
 }
