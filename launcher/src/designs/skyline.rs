@@ -4,7 +4,13 @@
 use super::*;
 
 pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launcher>) -> Div {
-    let mut list = div().flex().flex_col();
+    // In a small window an open row takes its room from the rows, not from all the instances.
+    let mut list = div()
+        .id("sky-rows")
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_y_scroll();
     for row in diary::rows(l, cx) {
         let el = workbench::row(SharedString::from(format!("sky-{}", row.name)), false)
             .h(px(36.))
@@ -25,10 +31,12 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                     .truncate()
                     .child(row.name),
             );
-        list = list.child(diary::on_row(l, el, &row, cx));
+        list = list
+            .child(diary::on_row(l, el, &row, cx))
+            .children(diary::under(l, &row, 27., cx));
     }
     let (instances_head, instances) = workbench::instances(l, cx);
-    let foot = diary::foot(l, cx);
+    let foot = diary::foot(l, 232., cx);
     // Play is by the name on the diary, and stays in the column on the other pages.
     let away = l.shown_page() != Page::Play || l.home_panel_open;
     let play = away.then(|| diary::play(l, cx)).flatten();
@@ -59,11 +67,11 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                 )
                 .child(list)
                 .child(instances_head)
-                .child(instances)
+                .child(instances.min_h(px(68.)))
                 .children(play.map(|play| div().flex().px(px(6.)).pt(px(10.)).child(play)))
                 .child(foot.pt(px(8.))),
         );
-    let head = diary::head(l, cx);
+    let head = diary::head(l);
     diary::beside(rail, head, page)
 }
 

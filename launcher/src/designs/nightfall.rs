@@ -8,6 +8,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
     let version = l.version_badge(cx);
     let play = diary::play(l, cx);
     let mut keys = div().relative().grid().grid_cols(4).gap(px(2.)).p(px(8.));
+    let mut ways = None;
     for row in diary::rows(l, cx) {
         // A key has room for one short word.
         let label = match row.name {
@@ -36,8 +37,9 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                     .child(label),
             );
         keys = keys.child(diary::on_row(l, el, &row, cx));
+        ways = ways.or(diary::under(l, &row, 0., cx));
     }
-    let foot = diary::foot(l, cx);
+    let foot = diary::foot(l, width - 12., cx);
     let rail = div()
         .flex()
         .flex_col()
@@ -59,14 +61,19 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                 .children(version),
         )
         .child(div().flex().mt(px(18.)).children(play))
-        .child(crate::glass::plate(24.).mt(px(28.)).child(keys))
+        .child(
+            crate::glass::plate(24.)
+                .mt(px(28.))
+                .child(keys)
+                .children(ways.map(|ways| div().relative().px(px(8.)).pb(px(8.)).child(ways))),
+        )
         .child(div().flex_1())
         .child(
             crate::glass::plate(20.)
                 .p(px(6.))
                 .child(div().relative().child(foot)),
         );
-    let head = diary::head(l, cx);
+    let head = diary::head(l);
     diary::beside(rail, head, page)
 }
 

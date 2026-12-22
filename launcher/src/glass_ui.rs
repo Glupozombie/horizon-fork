@@ -345,17 +345,26 @@ pub fn cut(
     let Some(room) = rooms.borrow().get(key).copied() else {
         return false;
     };
+    text_width(cx, text, family, size, weight) > room + 0.5
+}
+
+/// How wide `text` is on one line, in px.
+pub fn text_width(
+    cx: &App,
+    text: &str,
+    family: &'static str,
+    size: f32,
+    weight: FontWeight,
+) -> f32 {
     let system = cx.text_system();
     let font = system.resolve_font(&gpui::Font {
         weight,
         ..gpui::font(family)
     });
-    let width: f32 = text
-        .chars()
+    text.chars()
         .filter_map(|c| system.advance(font, px(size), c).ok())
         .map(|a| f32::from(a.width))
-        .sum();
-    width > room + 0.5
+        .sum()
 }
 
 /// One of the mockup's Hugeicons, stroked in `color`.

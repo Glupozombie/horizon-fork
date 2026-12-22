@@ -1,7 +1,7 @@
 //! What the diary designs (Journal, Scrapbook, Nightfall, Logbook, Skyline) share. They have no
 //! bar of pages: one column stays beside everything, with the instance, Play and a row for each
-//! thing the instance holds. Browse is the other half of those rows: Mods shows what is installed
-//! and, a press away, what can be found; an empty one opens on what can be found. Hosting a
+//! thing the instance holds. Browse is the other half of those rows: the open one drops down what
+//! is installed and what can be found; an empty one opens on what can be found. Hosting a
 //! server is with the servers, data packs with the worlds, and the wardrobe with the accounts.
 use super::*;
 use chrono::NaiveDate;
@@ -121,35 +121,17 @@ pub(super) fn on_row(
     on(l, el, row.to, cx)
 }
 
-/// The open section's name, and the ways to look at it: what is there, what can be found.
-pub(super) fn head(l: &Launcher, cx: &mut Context<Launcher>) -> Option<Div> {
-    let page = l.shown_page();
-    let Some(tab) = section(l) else {
-        let name = match page {
-            Page::Wardrobe => tr("Wardrobe"),
-            Page::Shop => tr("Shop"),
-            Page::Versions => tr("Versions"),
-            _ => return None,
-        };
-        return Some(bar().child(title(32., 1.25).child(name)));
-    };
-    let ways: Vec<(&str, To)> = match tab {
+/// The ways to look at a tab: what is there, what can be found.
+fn ways(l: &Launcher, tab: HomeTab) -> Vec<(&'static str, To)> {
+    let find = |kind| (tr("Browse"), To::Find(kind));
+    match tab {
         HomeTab::Mods => (l.has_mods_tab())
             .then_some((tr("Installed"), To::Tab(tab)))
             .into_iter()
-            .chain([
-                (tr("Browse"), To::Find(Find::Mod)),
-                (tr("Modpacks"), To::Find(Find::Modpack)),
-            ])
+            .chain([find(Find::Mod), (tr("Modpacks"), To::Find(Find::Modpack))])
             .collect(),
-        HomeTab::Packs => vec![
-            (tr("Installed"), To::Tab(tab)),
-            (tr("Browse"), To::Find(Find::ResourcePack)),
-        ],
-        HomeTab::Shaders => vec![
-            (tr("Installed"), To::Tab(tab)),
-            (tr("Browse"), To::Find(Find::Shader)),
-        ],
+        HomeTab::Packs => vec![(tr("Installed"), To::Tab(tab)), find(Find::ResourcePack)],
+        HomeTab::Shaders => vec![(tr("Installed"), To::Tab(tab)), find(Find::Shader)],
         HomeTab::Worlds => vec![
             (tr("Worlds"), To::Tab(tab)),
             (tr("Data packs"), To::Find(Find::DataPack)),
@@ -159,42 +141,86 @@ pub(super) fn head(l: &Launcher, cx: &mut Context<Launcher>) -> Option<Div> {
             (tr("Host"), To::Page(Page::Servers)),
         ],
         _ => Vec::new(),
-    };
-    let now = match page {
+    }
+}
+
+/// The open row's ways, dropped down under it: `inset` px in, where the row's name starts. None
+/// under the other rows and under a row with only itself to show.
+pub(super) fn under(
+    l: &Launcher,
+    row: &Row,
+    inset: f32,
+    cx: &mut Context<Launcher>,
+) -> Option<AnyElement> {
+    let tab = section(l).filter(|_| row.lit)?;
+    let ways = ways(l, tab);
+    if ways.is_empty() {
+        return None;
+    }
+    let now = match l.shown_page() {
         Page::Play => To::Tab(l.home_tab),
         Page::Mods => To::Find(l.mods.kind),
         page => To::Page(page),
     };
-    let look = ui::look();
-    let round = design::r(12.);
-    let switch = (!ways.is_empty()).then(|| {
+    let high = ways.len() as f32 * (WAY + 2.) + 6.;
+    let list = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .pt(px(4.))
+        .pl(px(inset))
+        .children(ways.into_iter().map(|(name, to)| {
+            let lit = to == now;
+            let el = div()
+                .id(SharedString::from(format!("way-{name}")))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .h(px(WAY))
+                .px(px(10.))
+                .rounded(px(design::r(9.)))
+                .when(lit, |d| d.bg(white(0.08)))
+                .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
+                .child(div().size(px(6.)).rounded_full().bg(match lit {
+                    true => accent_text(),
+                    false => white(0.25),
+                }))
+                .child(
+                    ui::text(14., MEDIUM, if lit { ink::FULL } else { ink::BODY })
+                        .flex_1()
+                        .truncate()
+                        .child(name),
+                );
+            on(l, el, to, cx)
+        }));
+    Some(
         div()
-            .flex()
-            .p(px(3.))
-            .gap(px(2.))
-            .rounded(px(round))
-            .bg(white(0.08))
-            .children(ways.into_iter().map(|(name, to)| {
-                let lit = to == now;
-                let el = div()
-                    .id(SharedString::from(format!("way-{name}")))
-                    .flex()
-                    .items_center()
-                    .h(px(34.))
-                    .px(px(16.))
-                    .rounded(px((round - 3.).max(0.)))
-                    .when(lit, |d| d.bg(ui::color(look.accent)))
-                    .when(!lit, |d| d.hover(|s| s.bg(white(0.07))))
-                    .child(
-                        ui::text(14., SEMI, ink::STRONG)
-                            .when(lit, |d| d.text_color(ui::color(look.on_accent)))
-                            .child(name),
-                    );
-                on(l, el, to, cx)
-            }))
-    });
-    let (name, _) = glass_home_tabs::tab_label(tab);
-    Some(bar().child(title(32., 1.25).child(name)).children(switch))
+            .flex_none()
+            .overflow_hidden()
+            .child(list)
+            .with_animation(
+                SharedString::from(format!("ways-{}", row.name)),
+                crate::motion::eased(horizon_theme::QUICK),
+                move |d, t| d.h(px(high * t)).opacity(t),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The height of a way.
+const WAY: f32 = 32.;
+
+/// The open section's name.
+pub(super) fn head(l: &Launcher) -> Option<Div> {
+    let name = match (section(l), l.shown_page()) {
+        (Some(tab), _) => glass_home_tabs::tab_label(tab).0,
+        (_, Page::Wardrobe) => tr("Wardrobe"),
+        (_, Page::Shop) => tr("Shop"),
+        (_, Page::Versions) => tr("Versions"),
+        _ => return None,
+    };
+    Some(bar().child(title(32., 1.25).child(name)))
 }
 
 fn bar() -> Div {
@@ -256,9 +282,14 @@ pub(super) fn played(l: &Launcher) -> String {
         .unwrap_or_default()
 }
 
-/// The column's foot: the player at its left end, Settings at its right.
-pub(super) fn foot(l: &mut Launcher, cx: &mut Context<Launcher>) -> Div {
-    let account = l.topbar_account(true, -48., false, cx);
+/// The column's foot, `room` px wide: the player at its left end, by name where that fits, and
+/// Settings at its right.
+pub(super) fn foot(l: &mut Launcher, room: f32, cx: &mut Context<Launcher>) -> Div {
+    // The face, the arrow and Settings, with the space around them.
+    const REST: f32 = 134.;
+    let name = l.who_plays().0;
+    let wide = ui::text_width(cx, &name, design::font(), 14., SEMI);
+    let account = l.topbar_account(wide > room - REST, -48., false, cx);
     let sign_in = l.topbar_sign_in(true, cx);
     let settings = l.topbar_settings(cx);
     div()
