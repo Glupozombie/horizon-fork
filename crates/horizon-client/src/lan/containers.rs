@@ -306,6 +306,16 @@ impl Hub {
                     .map(|g| g.conn)
             })
         });
+        // What a vanished player makes is heard by no one else.
+        let maker = sound.except_entity.or(sound.entity);
+        if let Some(maker) = maker.and_then(|id| {
+            self.guests
+                .iter()
+                .find(|g| g.entity_id as u32 == id && self.staff_vanished(g.uuid))
+        }) && except != Some(maker.conn)
+        {
+            return;
+        }
         let seed = self.next_sound_seed();
         let (packet, range) = captured_sound_packet(
             sound,

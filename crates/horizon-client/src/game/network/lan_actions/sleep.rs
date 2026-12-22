@@ -190,6 +190,7 @@ impl Game<'_> {
             && !self.lan_acting_fake
             && !self.lan_acting_virtual_operator
             && !self.spectator()
+            && !self.current_staff_vanished()
         {
             count(self.sleeping.is_some(), self.sleep_timer);
         }
@@ -223,6 +224,7 @@ impl Game<'_> {
         g.placed
             && g.participates_in_player_simulation()
             && !g.spectator()
+            && !self.staff_vanished(g.uuid)
             && (g.bed.is_some()
                 || !self
                     .lan

@@ -792,6 +792,14 @@ impl Shared {
     pub fn online(&self) -> usize {
         self.online.lock().unwrap().len()
     }
+    /// Who a status answer may count and name: anyone can ask one, so no player hidden from
+    /// an ordinary player. [`Self::online`] still counts them against the player limit.
+    fn listed_online(&self) -> Vec<(u128, String, bool)> {
+        let mut online = self.online.lock().unwrap().clone();
+        let names = self.names.lock().unwrap();
+        online.retain(|(uuid, ..)| names.hidden.get(uuid).is_none_or(|&level| level == 0));
+        online
+    }
     fn next_random(&self, bound: usize) -> usize {
         let mut r = self.random.lock().unwrap();
         *r = r
@@ -833,7 +841,7 @@ impl Shared {
     /// One fresh status build: [`Self::status_parts`] without the cache.
     fn build_status_parts(&self) -> StatusParts {
         use crate::server::json::Json;
-        let online: Vec<(u128, String, bool)> = self.online.lock().unwrap().clone();
+        let online = self.listed_online();
         let mut sample = Vec::new();
         if !self.hide_online_players() && !online.is_empty() {
             let size = online.len().min(12);
@@ -858,7 +866,7 @@ impl Shared {
         StatusParts {
             description: Json::String(self.motd.lock().unwrap().clone()),
             favicon: self.config.favicon.clone(),
-            online: i32::try_from(self.online()).unwrap_or(i32::MAX),
+            online: i32::try_from(online.len()).unwrap_or(i32::MAX),
             max_players: i32::try_from(self.max_players()).unwrap_or(i32::MAX),
             sample,
             hide_players: false,
@@ -1263,6 +1271,9 @@ impl Shared {
             names.journal.pop_front();
         }
         self.names_revision.store(revision, Ordering::Release);
+        drop(names);
+        // A vanish must not leave the name in the cached status answer.
+        *self.status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         revision
     }
     /// What changed after revision `seen` that hub `hub` did not make, with the set to read it from, and the

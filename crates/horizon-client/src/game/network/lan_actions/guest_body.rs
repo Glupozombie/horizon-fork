@@ -80,6 +80,15 @@ impl Game<'_> {
     /// `Player.getSoundSource`'s `SoundSource.PLAYERS` whatever the event's family
     /// (a footstep on stone is a player's sound, not a block's).
     pub(super) fn own_sound(&mut self, conn: u32, sound: &str, volume: f32, pitch: f32) {
+        // A vanished guest is not heard: no step, stroke, splash or chime.
+        if self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .is_some_and(|g| self.staff_vanished(g.uuid))
+        {
+            return;
+        }
         let Some((at, address)) = self
             .lan
             .as_ref()
@@ -454,7 +463,10 @@ impl Game<'_> {
                 game.rain_extinguish_player();
             }
             // WitherRoseBlock.entityInside along those moves, and an
-            // `entity_inside` part's typed effect writes.
+            // `entity_inside` part's typed effect writes. The rose keeps its
+            // own rule; a part's `AddEffect` is plain `LivingEntity.addEffect`
+            // (`add_player_effect_by`) on every difficulty, creative players
+            // included; a spectator never gets here (`isAffectedByBlocks`).
             for event in &events {
                 match event {
                     MotionEvent::InsideWitherRose => game.wither_rose_contact(),
@@ -462,8 +474,8 @@ impl Game<'_> {
                         id,
                         duration,
                         amplifier,
-                    } if game.remote.is_none() && game.ui.difficulty != 0 => {
-                        game.give_player_effect(id, *duration, i32::from(*amplifier));
+                    } if game.remote.is_none() => {
+                        game.give_inside_effect(id, *duration, i32::from(*amplifier));
                     }
                     _ => {}
                 }

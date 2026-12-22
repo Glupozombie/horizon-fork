@@ -7,10 +7,7 @@ use horizon_client::ticket_levels::ViewedTicket;
 
 impl LanHost {
     pub(in crate::game) fn staff_vanished(&self, uuid: u128) -> bool {
-        self.hub
-            .node_hidden
-            .get(&uuid)
-            .is_some_and(|node| node.name == "staff-tools.vanish.see")
+        self.hub.staff_vanished(uuid)
     }
 
     /// Staff observers stream their view even when ordinary spectators cannot generate chunks.

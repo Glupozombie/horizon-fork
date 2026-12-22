@@ -1309,7 +1309,7 @@ fn serve_legacy(mut stream: TcpStream, shared: &Shared) -> Result<(), String> {
         ))
     };
     let motd = shared.motd();
-    let (online, max) = (shared.online(), shared.max_players());
+    let (online, max) = (shared.listed_online().len(), shared.max_players());
     let body = if data.len() == 1 {
         format!("{motd}\u{a7}{online}\u{a7}{max}")
     } else {
