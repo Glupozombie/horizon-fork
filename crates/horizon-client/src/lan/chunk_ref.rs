@@ -159,10 +159,9 @@ pub struct Server {
 impl Server {
     pub fn set_seed(&self, seed: i64) {
         let seed = seed.to_le_bytes();
-        let _ = self.world.set((
-            xxh3_64_with_seed(&seed, 1),
-            xxh3_64_with_seed(&seed, 2),
-        ));
+        let _ = self
+            .world
+            .set((xxh3_64_with_seed(&seed, 1), xxh3_64_with_seed(&seed, 2)));
     }
 
     /// What names the world in the query.
@@ -344,7 +343,14 @@ mod tests {
         };
         let unchanged = |chunk: &Chunk, around| {
             server
-                .reference("minecraft:overworld", &encoder, chunk, &world, around, &holds)
+                .reference(
+                    "minecraft:overworld",
+                    &encoder,
+                    chunk,
+                    &world,
+                    around,
+                    &holds,
+                )
                 .is_some()
         };
         let mut hash = sent(&chunk, around);

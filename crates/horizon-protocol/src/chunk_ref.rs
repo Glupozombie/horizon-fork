@@ -133,7 +133,8 @@ pub fn decode(data: &[u8]) -> Result<Message> {
     };
     let message = match kind {
         STORE => {
-            let start = usize::try_from(r.varint()?).map_err(|_| Error::new("chunk cache: tags"))?;
+            let start =
+                usize::try_from(r.varint()?).map_err(|_| Error::new("chunk cache: tags"))?;
             let len = usize::try_from(r.varint()?).map_err(|_| Error::new("chunk cache: tags"))?;
             let end = start
                 .checked_add(len)
@@ -183,7 +184,10 @@ mod tests {
     fn answers_are_bounded_and_checked() {
         let held = vec![1, u64::MAX, 7];
         assert_eq!(read_answer(&answer(&held)).unwrap(), held);
-        assert_eq!(read_answer(&answer(&vec![3; MAX_HELD + 9])).unwrap().len(), MAX_HELD);
+        assert_eq!(
+            read_answer(&answer(&vec![3; MAX_HELD + 9])).unwrap().len(),
+            MAX_HELD
+        );
         let mut short = answer(&held);
         short.pop();
         assert!(read_answer(&short).is_err());

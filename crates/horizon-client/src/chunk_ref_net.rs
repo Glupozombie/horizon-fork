@@ -124,11 +124,7 @@ impl State {
     }
 
     /// The chunk packet held for `chunk`, with `tags`.
-    fn chunk(
-        &self,
-        chunk: chunk_ref::Chunk,
-        tags: &[u8],
-    ) -> Option<(Vec<u8>, play::Clientbound)> {
+    fn chunk(&self, chunk: chunk_ref::Chunk, tags: &[u8]) -> Option<(Vec<u8>, play::Clientbound)> {
         let entry = self.store.as_ref()?.get(&self.dimension, chunk.hash)?;
         let payload = chunk_ref::splice(&entry.stripped, entry.tags_at, tags)?;
         let packet = play::Clientbound::decode(ids::LEVEL_CHUNK_WITH_LIGHT, &payload).ok()?;

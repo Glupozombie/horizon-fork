@@ -2825,7 +2825,9 @@ fn configure(
                 }))?;
             }
             cfg::Clientbound::CustomPayload(p) if crate::chunk_ref_net::asked(&p) => {
-                if let Some(answer) = crate::chunk_ref_net::answer(&p.data).map_err(Reason::plain)? {
+                if let Some(answer) =
+                    crate::chunk_ref_net::answer(&p.data).map_err(Reason::plain)?
+                {
                     reply(answer)?;
                 }
             }

@@ -299,7 +299,9 @@ mod tests {
     fn entry(byte: u8) -> Entry {
         Entry {
             tags_at: 3,
-            stripped: (0..5000u32).map(|i| byte.wrapping_add((i % 251) as u8)).collect(),
+            stripped: (0..5000u32)
+                .map(|i| byte.wrapping_add((i % 251) as u8))
+                .collect(),
         }
     }
 

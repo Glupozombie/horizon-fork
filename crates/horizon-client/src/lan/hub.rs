@@ -43,8 +43,8 @@ mod activity;
 /// GameEvent types (ClientboundGameEventPacket).
 pub mod advancements;
 mod block_changes;
-mod chunk_refs;
 pub mod chat;
+mod chunk_refs;
 mod disguise;
 pub mod word_list;
 pub use word_list::SharedChatGuard;
@@ -4618,10 +4618,9 @@ impl Hub {
                         match rules.as_ref() {
                             None => Some((
                                 idx,
-                                match holds
-                                    .as_deref()
-                                    .and_then(|holds| self.chunk_reference(chunk, world, &protos, holds))
-                                {
+                                match holds.as_deref().and_then(|holds| {
+                                    self.chunk_reference(chunk, world, &protos, holds)
+                                }) {
                                     Some(body) => Body::Saved(body.into()),
                                     None => {
                                         let j = columns.add(chunk);
@@ -4743,25 +4742,29 @@ impl Hub {
                 if size > 0 {
                     g.batch_quota -= size as f32;
                     g.send(&C::ChunkBatchStart(horizon_protocol::packets::Empty));
-                    g.sender.send_many(batch.into_iter().flat_map(|(tag, body)| {
-                    tag.map(super::Body::Owned).into_iter().chain([match body {
-                        Body::Level(j) => {
-                            if memory && !protected {
-                                super::handoff::offer(chunks[j]);
-                            }
-                            match &mut encoded[j] {
-                                super::Body::Owned(body) => {
-                                    super::Body::Owned(std::mem::take(body))
+                    g.sender
+                        .send_many(batch.into_iter().flat_map(|(tag, body)| {
+                            tag.map(super::Body::Owned).into_iter().chain([match body {
+                                Body::Level(j) => {
+                                    if memory && !protected {
+                                        super::handoff::offer(chunks[j]);
+                                    }
+                                    match &mut encoded[j] {
+                                        super::Body::Owned(body) => {
+                                            super::Body::Owned(std::mem::take(body))
+                                        }
+                                        super::Body::Shared(body) => {
+                                            super::Body::Shared(Arc::clone(body))
+                                        }
+                                        super::Body::FromMod(body) => {
+                                            super::Body::FromMod(std::mem::take(body))
+                                        }
+                                        super::Body::Run(run) => super::Body::Run(run.clone()),
+                                    }
                                 }
-                                super::Body::Shared(body) => super::Body::Shared(Arc::clone(body)),
-                                super::Body::FromMod(body) => {
-                                    super::Body::FromMod(std::mem::take(body))
-                                }
-                                super::Body::Run(run) => super::Body::Run(run.clone()),
-                            }
-                        }
-                        Body::Saved(body) => super::Body::Shared(body),
-                    }])}));
+                                Body::Saved(body) => super::Body::Shared(body),
+                            }])
+                        }));
                     g.send(&C::ChunkBatchFinished(play::ChunkBatchFinished {
                         size: size as i32,
                     }));
