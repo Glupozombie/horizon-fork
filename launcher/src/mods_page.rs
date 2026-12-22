@@ -1890,13 +1890,13 @@ impl Launcher {
                 .h(px(44.))
                 .px(px(14.))
                 .border_0()
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .bg(crate::glass_ui::white(if focused {
                     fill::FIELD_FOCUS
                 } else {
                     fill::FIELD
                 }))
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(14.))
         } else {
             field
@@ -2180,7 +2180,7 @@ impl Launcher {
         let open = self.mods.world_picker_open;
         let folder = world_picker_folder(path);
         let rounding = if t.glass {
-            horizon_theme::glass::radius::ROW
+            crate::design::r(horizon_theme::glass::radius::ROW)
         } else {
             theme::RADIUS
         };

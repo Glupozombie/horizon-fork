@@ -580,11 +580,11 @@ impl Launcher {
                 .gap(px(8.))
                 .h(px(44.))
                 .px(px(14.))
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .bg(white(if open { fill::FIELD_FOCUS } else { fill::FIELD }))
                 .hover(|s| s.bg(white(fill::FIELD_FOCUS)))
                 .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(14.))
                 .text_color(white(ink::FULL)),
             &self.theme,

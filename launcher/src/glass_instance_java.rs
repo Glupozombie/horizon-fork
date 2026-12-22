@@ -39,9 +39,9 @@ impl Launcher {
                     .items_center()
                     .h(px(32.))
                     .px(px(12.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .cursor_pointer()
-                    .font_family(horizon_theme::glass::FONT)
+                    .font_family(crate::design::font())
                     .text_size(px(13.))
                     .when(on, |d| {
                         d.bg(white(fill::BUTTON_HOVER))
@@ -268,7 +268,7 @@ impl Launcher {
                 .flex_none()
                 .gap(px(12.))
                 .p(px(16.))
-                .rounded(px(radius::POPOVER))
+                .rounded(px(crate::design::r(radius::POPOVER)))
                 .bg(warn.opacity(0.1))
                 .child(ui::icon("information-circle", 20., warn))
                 .child(

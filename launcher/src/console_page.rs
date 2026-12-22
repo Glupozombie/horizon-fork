@@ -880,7 +880,7 @@ impl Launcher {
                     "folder-01",
                     36.,
                     17.,
-                    radius::CONTROL,
+                    crate::design::r(radius::CONTROL),
                     false,
                     &t,
                 )
@@ -911,7 +911,7 @@ impl Launcher {
                     .mx(px(12.))
                     .mb(px(12.))
                     .p(px(16.))
-                    .rounded(px(radius::LARGE))
+                    .rounded(px(crate::design::r(radius::LARGE)))
                     .bg(white(0.04))
                     .child(div().flex_1().min_w_0().child(
                         ui::text(13., FontWeight::NORMAL, ink::SOFT).child(tr(

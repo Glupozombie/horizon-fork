@@ -317,7 +317,8 @@ impl Launcher {
             prepare_job: None,
             download_seen: None,
             home_tab: home_tabs::HomeTab::from_env(),
-            home_panel_open: false,
+            home_panel_open: design::active()
+                && home_tabs::HomeTab::from_env() != home_tabs::HomeTab::Overview,
             list_hover: None,
             list_menu: None,
             home_strip: Default::default(),

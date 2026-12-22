@@ -48,6 +48,12 @@ pub(super) fn add_fonts(cx: &mut App) {
             Cow::Borrowed(horizon_theme::fonts::GEIST_REGULAR),
             Cow::Borrowed(horizon_theme::fonts::GEIST_MEDIUM),
             Cow::Borrowed(horizon_theme::fonts::GEIST_SEMIBOLD),
+            Cow::Borrowed(horizon_theme::fonts::PIXEL_MEDIUM),
+            Cow::Borrowed(horizon_theme::fonts::PIXEL_SEMIBOLD),
+            Cow::Borrowed(horizon_theme::fonts::PIXEL_BOLD),
+            Cow::Borrowed(horizon_theme::fonts::SERIF_REGULAR),
+            Cow::Borrowed(horizon_theme::fonts::SERIF_BOLD),
+            Cow::Borrowed(horizon_theme::fonts::SERIF_ITALIC),
         ])
         .expect("bundled fonts");
 }
@@ -169,7 +175,10 @@ fn run_launcher() {
             // at a given width (never below the least size).
             if let Some((w, h)) = std::env::var("HORIZON_LAUNCHER_SIZE")
                 .ok()
-                .and_then(|v| v.split_once('x').map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>())))
+                .and_then(|v| {
+                    v.split_once('x')
+                        .map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>()))
+                })
                 .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
             {
                 window = (w.max(least.0), h.max(least.1));

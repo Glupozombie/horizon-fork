@@ -33,7 +33,7 @@ impl Launcher {
             if hidden { "view-off-slash" } else { "view" },
             32.,
             17.,
-            radius::CONTROL,
+            crate::design::r(radius::CONTROL),
             hidden,
             &self.theme,
         )
@@ -47,7 +47,7 @@ impl Launcher {
         }))
     }
 
-    /// Screenshot `path` filling its tile, round at `radius::ROW`, made at the tile's size
+    /// Screenshot `path` filling its tile, round at `crate::design::r(radius::ROW)`, made at the tile's size
     /// (`picture_cache`): blurred while they are hidden; a plain fill until it is made.
     pub(super) fn shot_picture(&mut self, path: &Path, cx: &mut Context<Self>) -> AnyElement {
         let look = match self.shot_blur.hidden {
@@ -57,12 +57,12 @@ impl Launcher {
         match self.picture(path, look, cx) {
             Some(image) => gpui::img(image)
                 .size_full()
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .object_fit(gpui::ObjectFit::Cover)
                 .into_any_element(),
             None => div()
                 .size_full()
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .bg(white(fill::HOVER))
                 .into_any_element(),
         }

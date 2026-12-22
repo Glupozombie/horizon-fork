@@ -6,9 +6,6 @@ use crate::glass_ui::{self as ui, white};
 use gpui::deferred;
 use horizon_theme::glass::{fill, ink, radius};
 
-/// Play, the version and the big icons are this tall (`h-14`).
-const TALL: f32 = 56.;
-
 const MOD_SCAN_BUSY_LABEL: &str = "Reading the mods";
 
 /// Why Home's version chip carries the Outdated warning treatment.
@@ -77,7 +74,7 @@ impl Launcher {
             &self.rooms,
             "home-title",
             &instance.name,
-            horizon_theme::glass::DISPLAY_FONT,
+            crate::design::display(),
             44.,
             FontWeight::SEMIBOLD,
         );
@@ -90,7 +87,7 @@ impl Launcher {
             .gap(px(16.))
             .min_w_0()
             .pr(px(12.))
-            .rounded(px(radius::LARGE))
+            .rounded(px(crate::design::r(radius::LARGE)))
             .cursor_pointer()
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 if this.closed_by_this_press(event) {
@@ -106,7 +103,7 @@ impl Launcher {
                     .relative()
                     .min_w_0()
                     .truncate()
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(44.))
                     .line_height(px(48.))
@@ -198,7 +195,7 @@ impl Launcher {
     /// What the instance plays, beside its name: the Minecraft version (and build day), quiet; or,
     /// when that build is outdated, a warning chip with the reason that opens the instance's
     /// installation settings.
-    fn version_badge(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn version_badge(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let instance = self.selected_instance()?.clone();
         let (label, outdated) = match self.minecraft_chip(&instance) {
             Some((label, outdated)) => (label, outdated),
@@ -221,10 +218,10 @@ impl Launcher {
             .gap(px(8.))
             .h(px(32.))
             .px(px(12.))
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .cursor_pointer()
             .border_1()
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(13.5))
             .on_click(open);
         Some(match outdated {
@@ -252,9 +249,15 @@ impl Launcher {
                 )
             }
             None => track_hover(
-                chip.border_color(white(ui::edge::REST))
+                chip.when(crate::design::active(), |d| d.px_0())
+                    .border_color(white(ui::edge::REST))
                     .text_color(white(ink::SOFT))
-                    .child(ui::hover_edge(&id, radius::CONTROL, fill::HOVER, true))
+                    .child(ui::hover_edge(
+                        &id,
+                        crate::design::r(radius::CONTROL),
+                        fill::HOVER,
+                        true,
+                    ))
                     .child(div().relative().child(label))
                     .tooltip(ui::tip(tr("Change the version in instance settings"))),
                 id,
@@ -268,7 +271,8 @@ impl Launcher {
         self.instance_menu_at(64., false, cx)
     }
 
-    /// The instance menu, `top` px under its button, from its left edge or (`right`) its right.
+    /// The instance menu, `top` px under its button (or, negative, that far above its foot),
+    /// from its left edge or (`right`) its right.
     pub(super) fn instance_menu_at(
         &mut self,
         top: f32,
@@ -316,7 +320,7 @@ impl Launcher {
                     .gap(px(12.))
                     .h(px(48.))
                     .px(px(10.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .cursor_pointer()
                     .hover(|s| s.bg(white(0.07)))
                     .child(icon)
@@ -354,10 +358,22 @@ impl Launcher {
                 .pb(px(4.))
                 .child(trf(
                     "Press {keys} to find any instance or command",
-                    &[("keys", if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" })],
+                    &[(
+                        "keys",
+                        if cfg!(target_os = "macos") {
+                            "⌘K"
+                        } else {
+                            "Ctrl K"
+                        },
+                    )],
                 )),
         );
-        let at = div().absolute().top(px(top));
+        let at = div().absolute();
+        let at = if top < 0. {
+            at.bottom(px(-top))
+        } else {
+            at.top(px(top))
+        };
         let at = if right { at.right_0() } else { at.left_0() };
         Some(deferred(at.child(menu)))
     }
@@ -374,7 +390,7 @@ impl Launcher {
             .h(px(36.))
             .pl(px(6.))
             .pr(px(12.))
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .cursor_pointer()
             .when(open, |d| d.bg(white(fill::ROW_HOVER)))
             .hover(|s| s.bg(white(fill::ROW_HOVER)))
@@ -404,9 +420,10 @@ impl Launcher {
 
     /// Play and its ⋯ menu (`PlayGroup`): Stop while the game runs, Update when the launcher's
     /// version has a newer one, the progress while preparing, updating or starting.
-    fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let accent = ui::color(self.look.accent);
+        let shape = crate::design::play_shape();
+        let accent = ui::color(shape.fill.unwrap_or(self.look.accent));
         let state = self.selected_game_state();
         let any_game_active = !matches!(state, SelectedGameState::Idle);
         let is_selected_running = matches!(state, SelectedGameState::SelectedRunning { .. });
@@ -535,7 +552,7 @@ impl Launcher {
         // What is drawn on the accent takes its own ink (white on the default violet), in the
         // light look too, where `white` is the page's dark ink; Stop and the other-instance
         // status pill sit on a quiet fill.
-        let on_accent = ui::color(self.look.on_accent);
+        let on_accent = ui::color(shape.ink.unwrap_or(self.look.on_accent));
         let glyph = if is_quiet_game && busy.is_none() {
             white(ink::FULL)
         } else {
@@ -550,8 +567,8 @@ impl Launcher {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(TALL + 8.))
-                .rounded(px(radius::LARGE))
+                .size(px(shape.height))
+                .rounded(px(shape.radius))
                 .cursor_pointer()
                 // Only a highlight under the pointer: no button at rest.
                 .hover(|s| s.bg(white(fill::ROW_HOVER)))
@@ -615,10 +632,10 @@ impl Launcher {
             .flex_none()
             // At least the mockup's width, wider when the label needs it ("Prepare & play",
             // "Sign in to play", a long translation).
-            .min_w(px(340.))
-            .h(px(TALL + 8.))
+            .min_w(px(shape.width))
+            .h(px(shape.height))
             .overflow_hidden()
-            .rounded(px(radius::LARGE));
+            .rounded(px(shape.radius));
         let body = |label: SharedString, icon: &'static str| {
             div()
                 .flex()
@@ -627,14 +644,14 @@ impl Launcher {
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
-                .px(px(24.))
+                .px(px(shape.height * 0.375))
                 .whitespace_nowrap()
-                .font_family(horizon_theme::glass::FONT)
-                .text_size(px(18.))
+                .font_family(shape.font)
+                .text_size(px(shape.size))
                 .font_weight(FontWeight::SEMIBOLD)
                 // The glyph leans into the press while the pointer is on Play.
                 .child(
-                    ui::icon(icon, 20., glyph)
+                    ui::icon(icon, shape.size + 2., glyph)
                         .group_hover("play-glyph", |s| s.ml(px(3.)).mr(px(-3.))),
                 )
                 .child(label)
@@ -661,8 +678,8 @@ impl Launcher {
                         .px(px(16.))
                         .whitespace_nowrap()
                         .text_color(on_accent)
-                        .font_family(horizon_theme::glass::FONT)
-                        .text_size(px(16.))
+                        .font_family(shape.font)
+                        .text_size(px((shape.size - 2.).min(22.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(play_busy_caption(&label, progress)),
                 ),
@@ -697,7 +714,7 @@ impl Launcher {
                             .justify_center()
                             .gap(px(10.))
                             .px(px(18.))
-                            .font_family(horizon_theme::glass::FONT)
+                            .font_family(crate::design::font())
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_default()
@@ -845,7 +862,7 @@ impl Launcher {
 
 pub(super) fn play_notice(message: String, t: &Theme) -> Div {
     let copied = message.clone();
-    crate::glass::plate(radius::PANEL)
+    crate::glass::plate(crate::design::r(radius::PANEL))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -897,19 +914,24 @@ fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Sta
             .h(px(40.))
             .pl(px(14.))
             .pr(px(16.))
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .bg(white(fill::BUTTON))
             .border_1()
             .border_color(white(ui::edge::REST))
             .cursor_pointer()
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(14.))
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(white(ink::BODY))
             .hover(|s| s.text_color(white(ink::FULL)))
             .active(|s| s.bg(white(0.18)))
-            .child(ui::hover_edge(&id, radius::CONTROL, 0.06, true))
+            .child(ui::hover_edge(
+                &id,
+                crate::design::r(radius::CONTROL),
+                0.06,
+                true,
+            ))
             .child(
                 ui::icon(icon, 18., white(ink::STRONG))
                     .group_hover(group, |s| s.text_color(white(ink::FULL)))

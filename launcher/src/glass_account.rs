@@ -66,7 +66,7 @@ impl Launcher {
                 .gap(px(10.))
                 .child(
                     div()
-                        .font_family(horizon_theme::glass::DISPLAY_FONT)
+                        .font_family(crate::design::display())
                         .font_weight(FontWeight::SEMIBOLD)
                         // A compact summary: the top bar and the account rows name the
                         // player too, so this is no page headline.
@@ -138,13 +138,13 @@ impl Launcher {
                         .h(px(48.))
                         .w_full()
                         .mt(px(24.))
-                        .rounded(px(radius::ROW))
+                        .rounded(px(crate::design::r(radius::ROW)))
                         .bg(gpui::white())
                         // On a light plate, Microsoft's white button keeps an edge.
                         .when(ui::light(), |d| d.border_1().border_color(ui::white(0.15)))
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
-                        .font_family(horizon_theme::glass::FONT)
+                        .font_family(crate::design::font())
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(gpui::rgb(0x100a1f))
@@ -176,7 +176,7 @@ impl Launcher {
             .child(
                 div()
                     .mt(px(20.))
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(22.))
                     .line_height(px(27.5))

@@ -275,7 +275,7 @@ impl Launcher {
                     .min_w_0()
                     .child(
                         div()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
+                            .font_family(crate::design::display())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(26.))
                             .line_height(px(32.))
@@ -294,7 +294,7 @@ impl Launcher {
                     "cancel-01",
                     36.,
                     18.,
-                    radius::CONTROL,
+                    crate::design::r(radius::CONTROL),
                     false,
                     &t,
                 )
@@ -364,7 +364,7 @@ impl Launcher {
                     .gap(px(3.))
                     .child(
                         div()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
+                            .font_family(crate::design::display())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(19.))
                             .line_height(px(23.))
@@ -596,7 +596,7 @@ impl Launcher {
             .bg(ui::scrim().opacity(0.4))
             .occlude()
             .child(
-                ui::dialog_plate(radius::MODAL)
+                ui::dialog_plate(crate::design::r(radius::MODAL))
                     .id("discard-prompt")
                     .occlude()
                     .flex()
@@ -611,7 +611,7 @@ impl Launcher {
                             .gap(px(6.))
                             .child(
                                 div()
-                                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                                    .font_family(crate::design::display())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(18.))
                                     .text_color(white(ink::FULL))

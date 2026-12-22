@@ -106,9 +106,9 @@ impl Launcher {
             .rounded(r)
             .bg(ui::color(colour))
             .font_family(if letter >= 40. {
-                horizon_theme::glass::DISPLAY_FONT
+                crate::design::display()
             } else {
-                horizon_theme::glass::HEADING_FONT
+                crate::design::heading()
             })
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(letter))
@@ -141,18 +141,14 @@ impl Launcher {
             .child(self.horizon_mark(26.))
             .child(
                 ui::text(17., FontWeight::SEMIBOLD, ink::FULL)
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .child("Horizon"),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.go(Page::Play);
                 cx.notify();
             }));
-        let mut tabs = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .min_w_0();
+        let mut tabs = div().flex().items_center().gap(px(4.)).min_w_0();
         for (page, label, _) in Page::in_top_bar(self.wardrobe_shown()) {
             // The Shop opens from the Wardrobe, so the Wardrobe's tab stays lit in it.
             let lit = self.page == page || (page == Page::Wardrobe && self.page == Page::Shop);
@@ -167,129 +163,9 @@ impl Launcher {
         let performance = self.settings.performance();
         let strip = self.nav_strip.render(tabs, &t, performance, window);
 
-        let (name, _) = self.who_plays();
-        let face = self.accounts.selected().map(|a| a.uuid.clone());
-        let open = self.account_menu;
-        // Signed out, the chip is only the face: the Sign in with Microsoft button beside it
-        // says it once, and the page tabs keep their room.
-        let signed_in = face.is_some() && !tight;
-        let chip =
-            div()
-                .id("account")
-                .relative()
-                .when(tight, |d| d.tooltip(ui::tip(name.clone())))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(40.))
-                .pl(px(8.))
-                .pr(px(12.))
-                .rounded(px(radius::ROW))
-                .when(open, |d| d.bg(white(fill::ACTIVE)))
-                .when(!open, |d| d.hover(|s| s.bg(white(fill::ROW_HOVER))))
-                .cursor_pointer()
-                .child(
-                    div().size(px(26.)).rounded(px(7.)).overflow_hidden().child(
-                        self.profile_heads
-                            .draw(face.as_deref(), 26., self.scale, &t),
-                    ),
-                )
-                .children(signed_in.then(|| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .max_w(px(150.))
-                        .child(
-                            ui::text(14., FontWeight::SEMIBOLD, ink::FULL)
-                                .line_height(px(17.))
-                                .truncate()
-                                .child(name),
-                        )
-                }))
-                .child(
-                    ui::icon("arrow-down-01", 16., white(ink::FAINT))
-                        .ml(px(4.))
-                        .with_transformation(gpui::Transformation::rotate(gpui::radians(
-                            if open { std::f32::consts::PI } else { 0. },
-                        ))),
-                )
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    if this.closed_by_this_press(event) {
-                        return;
-                    }
-                    this.account_menu = !this.account_menu;
-                    if this.account_menu {
-                        this.accounts = Accounts::load();
-                        this.load_profile_heads();
-                    }
-                    cx.notify();
-                }));
-        let account = div()
-            .relative()
-            .child(keyboard(chip, &t))
-            .children(self.glass_account_menu(cx));
-
-        // Signing in with Microsoft, while nobody is: the mockup's button.
-        let sign_in = self.accounts.selected().is_none().then(|| {
-            keyboard(
-                div()
-                    .id("topbar-sign-in")
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(40.))
-                    .px(px(if tight { 14. } else { 16. }))
-                    .rounded(px(radius::ROW))
-                    .bg(white(fill::BUTTON))
-                    .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
-                    .cursor_pointer()
-                    .child(microsoft::logo(16.))
-                    .when(!tight, |d| {
-                        d.child(ui::text(14., FontWeight::MEDIUM, ink::FULL).child(tr("Sign in")))
-                    })
-                    .tooltip(ui::tip(tr("Sign in with Microsoft")))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.start_sign_in();
-                        cx.notify();
-                    })),
-                &t,
-            )
-        });
-        // Search: the palette (⌘K or Ctrl+K anywhere), as a field-shaped button.
-        let sid = SharedString::from("topbar-search");
-        let key: &str = if cfg!(target_os = "macos") {
-            "⌘K"
-        } else {
-            tr("Ctrl K")
-        };
-        let search = keyboard(
-            track_hover(
-                div()
-                    .id(sid.clone())
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(40.))
-                    .w(px(40.))
-                    .justify_center()
-                    .rounded(px(radius::CONTROL))
-                    .border_1()
-                    .border_color(white(ui::edge::REST))
-                    .cursor_pointer()
-                    .child(ui::hover_edge(&sid, radius::CONTROL, fill::HOVER, true))
-                    .child(ui::icon("search-01", 16., white(ink::QUIET)).relative())
-                    .tooltip(ui::tip(format!("{} ({key})", tr("Search…"))))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.palette_toggle(window, cx);
-                        cx.notify();
-                    })),
-                sid,
-            ),
-            &t,
-        );
+        let account = self.topbar_account(tight, 52., true, cx);
+        let sign_in = self.topbar_sign_in(tight, cx);
+        let search = self.topbar_search(cx);
         let smp_pill = self.glass_smp_topbar_pill(cx);
         // The build log isn't a top-bar button: it pushed the pages off the bar during a build.
         // It opens from the build card and from each mod's menu.
@@ -327,9 +203,156 @@ impl Launcher {
             )
     }
 
+    /// The player, with the menu to switch under it: `top` px down (negative: above it), from its
+    /// left edge or (`right`) its right. `tight`: only the face.
+    pub(super) fn topbar_account(
+        &mut self,
+        tight: bool,
+        top: f32,
+        right: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let (name, _) = self.who_plays();
+        let face = self.accounts.selected().map(|a| a.uuid.clone());
+        let open = self.account_menu;
+        // Signed out, the chip is only the face: the Sign in with Microsoft button beside it
+        // says it once, and the page tabs keep their room.
+        let signed_in = face.is_some() && !tight;
+        let chip =
+            div()
+                .id("account")
+                .relative()
+                .when(tight, |d| d.tooltip(ui::tip(name.clone())))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(40.))
+                .pl(px(8.))
+                .pr(px(12.))
+                .rounded(px(crate::design::r(radius::ROW)))
+                .when(open, |d| d.bg(white(fill::ACTIVE)))
+                .when(!open, |d| d.hover(|s| s.bg(white(fill::ROW_HOVER))))
+                .cursor_pointer()
+                .child(
+                    div().size(px(26.)).rounded(px(7.)).overflow_hidden().child(
+                        self.profile_heads
+                            .draw(face.as_deref(), 26., self.scale, &t),
+                    ),
+                )
+                .children(signed_in.then(|| {
+                    div().flex().flex_col().max_w(px(150.)).child(
+                        ui::text(14., FontWeight::SEMIBOLD, ink::FULL)
+                            .line_height(px(17.))
+                            .truncate()
+                            .child(name),
+                    )
+                }))
+                .child(
+                    ui::icon("arrow-down-01", 16., white(ink::FAINT))
+                        .ml(px(4.))
+                        .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                            if open { std::f32::consts::PI } else { 0. },
+                        ))),
+                )
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    if this.closed_by_this_press(event) {
+                        return;
+                    }
+                    this.account_menu = !this.account_menu;
+                    if this.account_menu {
+                        this.accounts = Accounts::load();
+                        this.load_profile_heads();
+                    }
+                    cx.notify();
+                }));
+        div()
+            .relative()
+            .child(keyboard(chip, &t))
+            .children(self.glass_account_menu(top, right, cx))
+    }
+
+    pub(super) fn topbar_sign_in(
+        &self,
+        tight: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let t = self.theme;
+        // Signing in with Microsoft, while nobody is: the mockup's button.
+        self.accounts.selected().is_none().then(|| {
+            keyboard(
+                div()
+                    .id("topbar-sign-in")
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(40.))
+                    .px(px(if tight { 14. } else { 16. }))
+                    .rounded(px(crate::design::r(radius::ROW)))
+                    .bg(white(fill::BUTTON))
+                    .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
+                    .cursor_pointer()
+                    .child(microsoft::logo(16.))
+                    .when(!tight, |d| {
+                        d.child(ui::text(14., FontWeight::MEDIUM, ink::FULL).child(tr("Sign in")))
+                    })
+                    .tooltip(ui::tip(tr("Sign in with Microsoft")))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start_sign_in();
+                        cx.notify();
+                    })),
+                &t,
+            )
+        })
+    }
+
+    pub(super) fn topbar_search(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        // Search: the palette (⌘K or Ctrl+K anywhere), as a field-shaped button.
+        let sid = SharedString::from("topbar-search");
+        let key: &str = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else {
+            tr("Ctrl K")
+        };
+        keyboard(
+            track_hover(
+                div()
+                    .id(sid.clone())
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(40.))
+                    .w(px(40.))
+                    .justify_center()
+                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .border_1()
+                    .border_color(white(ui::edge::REST))
+                    .cursor_pointer()
+                    .child(ui::hover_edge(
+                        &sid,
+                        crate::design::r(radius::CONTROL),
+                        fill::HOVER,
+                        true,
+                    ))
+                    .child(ui::icon("search-01", 16., white(ink::QUIET)).relative())
+                    .tooltip(ui::tip(format!("{} ({key})", tr("Search…"))))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.palette_toggle(window, cx);
+                        cx.notify();
+                    })),
+                sid,
+            ),
+            &t,
+        )
+    }
+
     /// Settings in the top bar (the rail that held it is gone), with a dot while the launcher's
     /// own update waits.
-    fn topbar_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn topbar_settings(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let soft = self.look.accent_soft;
         let updating = match self.self_update {
@@ -345,7 +368,7 @@ impl Launcher {
                     "sliders-horizontal",
                     40.,
                     19.,
-                    radius::ROW,
+                    crate::design::r(radius::ROW),
                     self.page == Page::Settings,
                     &t,
                 )
@@ -388,7 +411,12 @@ impl Launcher {
     }
 
     /// The menu under the player (`Switch player`): everyone who can play, then Manage accounts.
-    fn glass_account_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn glass_account_menu(
+        &self,
+        top: f32,
+        right: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if !self.account_menu {
             return None;
         }
@@ -417,9 +445,14 @@ impl Launcher {
                         .gap(px(12.))
                         .h(px(48.))
                         .px(px(10.))
-                        .rounded(px(radius::CONTROL))
+                        .rounded(px(crate::design::r(radius::CONTROL)))
                         .cursor_pointer()
-                        .child(hover_layer(&id, white(0.07), radius::CONTROL, 0.))
+                        .child(hover_layer(
+                            &id,
+                            white(0.07),
+                            crate::design::r(radius::CONTROL),
+                            0.,
+                        ))
                         .child(
                             div()
                                 .relative()
@@ -481,9 +514,14 @@ impl Launcher {
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         }
-        Some(deferred(
-            div().absolute().top(px(52.)).right_0().child(menu),
-        ))
+        let at = div().absolute();
+        let at = if top < 0. {
+            at.bottom(px(-top))
+        } else {
+            at.top(px(top))
+        };
+        let at = if right { at.right_0() } else { at.left_0() };
+        Some(deferred(at.child(menu)))
     }
 
     /// The ⋮ menu of a sidebar row, beside it: Edit…, Duplicate…, Open folder, Export…,

@@ -39,11 +39,14 @@ pub(super) fn choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> Statef
             .id(id.into())
             .relative()
             .flex()
-            .rounded(px(radius::POPOVER))
+            .rounded(px(crate::design::r(radius::POPOVER)))
             .cursor_pointer()
             .bg(white(if on { fill::ACTIVE } else { 0.04 }))
             .when(!on, |d| {
-                d.child(ui::back_tint(radius::POPOVER, white(0.03)))
+                d.child(ui::back_tint(
+                    crate::design::r(radius::POPOVER),
+                    white(0.03),
+                ))
             }),
         t,
     )
@@ -97,11 +100,14 @@ pub(super) fn list_choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> S
             .items_center()
             .gap(px(16.))
             .px(px(16.))
-            .rounded(px(radius::ROW))
+            .rounded(px(crate::design::r(radius::ROW)))
             .cursor_pointer()
             .when(on, |d| d.bg(white(0.11)))
             .when(!on, |d| {
-                d.child(ui::back_tint(radius::ROW, white(fill::HOVER)))
+                d.child(ui::back_tint(
+                    crate::design::r(radius::ROW),
+                    white(fill::HOVER),
+                ))
             }),
         t,
     )
@@ -127,7 +133,7 @@ pub(super) fn list_box(id: &'static str, max: f32) -> Stateful<Div> {
         .overflow_y_scroll()
         .on_scroll(|_, _, cx| cx.stop_propagation())
         .p(px(6.))
-        .rounded(px(radius::POPOVER))
+        .rounded(px(crate::design::r(radius::POPOVER)))
         .bg(white(0.04))
 }
 
@@ -143,9 +149,9 @@ pub(super) fn letter_tile(colour: Hsla, name: &str, size: f32) -> Div {
         .rounded(px((size * 0.26).round()))
         .bg(colour)
         .font_family(if letter >= 40. {
-            horizon_theme::glass::DISPLAY_FONT
+            crate::design::display()
         } else {
-            horizon_theme::glass::HEADING_FONT
+            crate::design::heading()
         })
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(letter))
@@ -212,7 +218,7 @@ impl Launcher {
             }
             cx.notify();
         });
-        let card = ui::dialog_plate(radius::MODAL)
+        let card = ui::dialog_plate(crate::design::r(radius::MODAL))
             .id("instance-card")
             .occlude()
             .flex()
@@ -541,13 +547,16 @@ impl Launcher {
                     .gap(px(10.))
                     .h(px(40.))
                     .px(px(8.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .cursor_pointer()
-                    .font_family(horizon_theme::glass::FONT)
+                    .font_family(crate::design::font())
                     .text_size(px(14.))
                     .text_color(white(ink::BODY))
                     .hover(|s| s.text_color(white(ink::FULL)))
-                    .child(ui::back_tint(radius::CONTROL, white(fill::ROW_HOVER)))
+                    .child(ui::back_tint(
+                        crate::design::r(radius::CONTROL),
+                        white(fill::ROW_HOVER),
+                    ))
                     .child(ui::icon("package-01", 18., white(ink::BODY)).relative())
                     .child(div().relative().child(tr("Import a modpack…"))),
                 &t,
@@ -567,7 +576,7 @@ impl Launcher {
             .h_full()
             .p(px(28.))
             .overflow_y_scroll()
-            .rounded_l(px(radius::MODAL))
+            .rounded_l(px(crate::design::r(radius::MODAL)))
             .bg(white(0.035))
             .child(
                 ui::text(13., FontWeight::MEDIUM, ink::QUIET).child(tr(if editing.is_some() {
@@ -592,7 +601,7 @@ impl Launcher {
                 div()
                     .mt(px(20.))
                     .truncate()
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(30.))
                     .line_height(px(32.))
@@ -664,7 +673,7 @@ impl Launcher {
                         .gap(px(12.))
                         .p(px(12.))
                         .relative()
-                        .rounded(px(radius::LARGE))
+                        .rounded(px(crate::design::r(radius::LARGE)))
                         .border_1()
                         .cursor_pointer()
                         .when(on, |d| {
@@ -674,7 +683,7 @@ impl Launcher {
                         .when(!on, |d| {
                             d.bg(white(0.035))
                                 .border_color(white(ui::edge::REST))
-                                .child(ui::back_edge(radius::LARGE, 0.025, true))
+                                .child(ui::back_edge(crate::design::r(radius::LARGE), 0.025, true))
                         })
                         .child(
                             div()
@@ -842,7 +851,7 @@ impl Launcher {
                     .child(
                         div()
                             .truncate()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
+                            .font_family(crate::design::display())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(size))
                             .line_height(px(size * 1.25))
@@ -861,7 +870,7 @@ impl Launcher {
                     "cancel-01",
                     36.,
                     18.,
-                    radius::CONTROL,
+                    crate::design::r(radius::CONTROL),
                     false,
                     &t,
                 )
@@ -954,14 +963,17 @@ impl Launcher {
                 .items_center()
                 .h(px(48.))
                 .px(px(20.))
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(ink::BODY))
                 .hover(|s| s.text_color(white(ink::FULL)))
-                .child(ui::back_tint(radius::ROW, white(fill::ROW_HOVER)))
+                .child(ui::back_tint(
+                    crate::design::r(radius::ROW),
+                    white(fill::ROW_HOVER),
+                ))
                 .child(div().relative().child(tr("Cancel"))),
             &t,
         );
@@ -981,11 +993,11 @@ impl Launcher {
                 .justify_center()
                 .h(px(48.))
                 .px(px(32.))
-                .rounded(px(radius::LARGE))
+                .rounded(px(crate::design::r(radius::LARGE)))
                 .bg(accent)
                 .cursor_pointer()
-                .child(ui::back_tint(radius::LARGE, lit))
-                .font_family(horizon_theme::glass::FONT)
+                .child(ui::back_tint(crate::design::r(radius::LARGE), lit))
+                .font_family(crate::design::font())
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ui::color(self.look.on_accent))
@@ -1020,7 +1032,7 @@ impl Launcher {
             .gap(px(12.))
             .px(px(36.))
             .py(px(20.))
-            .rounded_br(px(radius::MODAL))
+            .rounded_br(px(crate::design::r(radius::MODAL)))
             .bg(white(0.03))
             // Why Create failed takes the folder's place, by the buttons.
             .child(match error {
@@ -1069,7 +1081,7 @@ impl Launcher {
                     .items_center()
                     .justify_center()
                     .size(px(36.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .bg(white(fill::BUTTON))
                     .child(ui::icon("plus-sign", 18., white(ink::BODY))),
             )

@@ -16,6 +16,8 @@ pub struct Back {
     pub rains: bool,
     /// The sunset dimmed behind the work, away from Home.
     pub dim: bool,
+    /// A design that paints its own ground instead of a sky (`design::ground`).
+    pub design: Option<crate::design::Design>,
 }
 
 pub struct Backdrop {
@@ -55,6 +57,9 @@ impl Render for Backdrop {
             return back;
         };
         back = back.bg(b.side);
+        if let Some(design) = b.design {
+            return back.child(crate::designs::ground(design));
+        }
         back = if b.sunset {
             back.child(self.scene.clone())
         } else {

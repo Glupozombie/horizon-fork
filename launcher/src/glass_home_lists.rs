@@ -157,7 +157,7 @@ impl Launcher {
             "more-horizontal",
             36.,
             17.,
-            radius::CONTROL,
+            crate::design::r(radius::CONTROL),
             menu_open,
             &t,
         )
@@ -429,7 +429,7 @@ impl Launcher {
                             "delete-02",
                             36.,
                             17.,
-                            radius::CONTROL,
+                            crate::design::r(radius::CONTROL),
                             false,
                             &t,
                         )
@@ -523,10 +523,10 @@ pub(super) fn danger_button(id: SharedString, label: SharedString) -> Stateful<D
         .items_center()
         .h(px(36.))
         .px(px(12.))
-        .rounded(px(radius::CONTROL))
+        .rounded(px(crate::design::r(radius::CONTROL)))
         .cursor_pointer()
         .child(ui::back_tint(
-            radius::CONTROL,
+            crate::design::r(radius::CONTROL),
             gpui::rgba(horizon_theme::glass::DANGER_HOVER << 8 | 0x1f).into(),
         ))
         .child(

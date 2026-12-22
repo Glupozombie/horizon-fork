@@ -24,6 +24,8 @@ mod console;
 mod console_page;
 mod cull;
 mod datapacks_page;
+mod design;
+mod designs;
 mod developer_play;
 mod export_page;
 mod frame;

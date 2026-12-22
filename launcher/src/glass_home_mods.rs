@@ -467,7 +467,7 @@ impl Launcher {
                     .relative()
                     .flex()
                     .items_center()
-                    .rounded(px(radius::CONTROL)),
+                    .rounded(px(crate::design::r(radius::CONTROL))),
             )
             .child(menu)
             .text_color(white(1.))
@@ -573,7 +573,7 @@ impl Launcher {
                 .items_center()
                 .h(px(28.))
                 .px(px(8.))
-                .rounded(px(radius::SMALL))
+                .rounded(px(crate::design::r(radius::SMALL)))
                 .cursor_pointer()
                 .bg(facts.color().opacity(if open { 0.2 } else { 0. }))
                 .hover(|s| s.bg(white(0.07)))
@@ -644,7 +644,7 @@ impl Launcher {
             "more-vertical",
             32.,
             18.,
-            radius::SMALL,
+            crate::design::r(radius::SMALL),
             open,
             &t,
         )
@@ -967,7 +967,11 @@ impl Launcher {
             return None;
         }
         let card = self.native_build(cx)?;
-        Some(crate::glass::plate(radius::PANEL).p(px(20.)).child(card))
+        Some(
+            crate::glass::plate(crate::design::r(radius::PANEL))
+                .p(px(20.))
+                .child(card),
+        )
     }
 }
 

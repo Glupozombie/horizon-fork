@@ -116,7 +116,7 @@ pub(super) fn outdated_banner(minecraft: &str) -> Div {
         .gap(px(12.))
         .px(px(14.))
         .py(px(12.))
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .bg(danger.opacity(0.14))
         .border_1()
         .border_color(warn.opacity(0.65))
@@ -445,7 +445,7 @@ impl Launcher {
         }
         // The list's own states sit in a card, readable on any sky; a failure says it plainly.
         let state_card = |text_: String, retry: bool, cx: &mut Context<Self>| {
-            crate::glass::plate(radius::PANEL)
+            crate::glass::plate(crate::design::r(radius::PANEL))
                 .flex()
                 .flex_col()
                 .items_start()
@@ -567,7 +567,7 @@ impl Launcher {
                     );
                     // The head on the panel; opened, the warning banner (for outdated versions)
                     // and every build of this Minecraft version in a darker fold below it.
-                    crate::glass::plate(radius::MODAL)
+                    crate::glass::plate(crate::design::r(radius::MODAL))
                         .flex()
                         .flex_col()
                         .overflow_hidden()
@@ -583,7 +583,7 @@ impl Launcher {
                                     .gap(px(10.))
                                     .p(px(20.))
                                     .bg(gpui::black().opacity(0.25))
-                                    .rounded_b(px(radius::MODAL))
+                                    .rounded_b(px(crate::design::r(radius::MODAL)))
                                     .when(*outdated, |d| d.child(outdated_banner(minecraft)))
                                     .children(builds.iter().enumerate().map(|(k, &i)| {
                                         self.glass_build_card(
@@ -611,7 +611,7 @@ impl Launcher {
                     .pt(px(14.))
                     .pb(px(4.))
                     .child(keyboard(
-                        crate::glass::float(radius::ROW)
+                        crate::glass::float(crate::design::r(radius::ROW))
                             .id("versions-outdated-hint")
                             .flex()
                             .items_center()
@@ -779,7 +779,7 @@ impl Launcher {
             .as_ref()
             .filter(|(e, _)| e == tag)
             .map(|(_, e)| download_error(e));
-        crate::glass::plate(radius::PANEL)
+        crate::glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -984,7 +984,7 @@ impl Launcher {
             "delete-02",
             36.,
             17.,
-            radius::CONTROL,
+            crate::design::r(radius::CONTROL),
             false,
             &t,
         );

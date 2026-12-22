@@ -333,7 +333,7 @@ impl Launcher {
                 .bg(crate::glass_ui::scrim())
                 .child(
                     if t.glass {
-                        crate::glass_ui::dialog_plate(horizon_theme::glass::radius::MODAL)
+                        crate::glass_ui::dialog_plate(crate::design::r(horizon_theme::glass::radius::MODAL))
                     } else {
                         plate(&t)
                             .bg(t.surface)

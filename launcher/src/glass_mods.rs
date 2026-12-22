@@ -123,7 +123,7 @@ impl Launcher {
         // A project's own page replaces the two cards, as before.
         if let Some(project) = self.mods_project_page(cx) {
             return div().flex().flex_col().child(header).child(
-                crate::glass::plate(radius::PANEL)
+                crate::glass::plate(crate::design::r(radius::PANEL))
                     .p(px(20.))
                     .children(self.mods_busy_plate())
                     .child(project),
@@ -178,7 +178,7 @@ impl Launcher {
             .children(self.mods_filters_body(cx))
             .children(self.mods_target_line(cx))
             .children(self.mods_left_out_note());
-        let list = crate::glass::plate(radius::PANEL)
+        let list = crate::glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .flex_col()
             .flex_1()
@@ -204,7 +204,11 @@ impl Launcher {
             .children(detail);
 
         // What the mockup doesn't have, as cards under the two.
-        let card = |inner: Div| crate::glass::plate(radius::PANEL).p(px(20.)).child(inner);
+        let card = |inner: Div| {
+            crate::glass::plate(crate::design::r(radius::PANEL))
+                .p(px(20.))
+                .child(inner)
+        };
         let mut more: Vec<Div> = Vec::new();
         more.extend(self.mods_busy_plate().into_iter().map(card));
         if self.mods.kind == PackKind::Modpack {
@@ -353,7 +357,7 @@ impl Launcher {
                 .m(px(8.))
                 .px(px(14.))
                 .py(px(12.))
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .border_1()
                 .border_color(ui::warn())
                 .child(ui::dot(ui::Tone::Warn).mt(px(6.)))
@@ -608,10 +612,10 @@ impl Launcher {
                                 .min_w(px(32.))
                                 .h(px(32.))
                                 .px(px(8.))
-                                .rounded(px(radius::CONTROL))
+                                .rounded(px(crate::design::r(radius::CONTROL)))
                                 .bg(ui::paper())
                                 .text_color(ui::on_paper())
-                                .font_family(horizon_theme::glass::FONT)
+                                .font_family(crate::design::font())
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(label),
@@ -873,7 +877,7 @@ impl Launcher {
         }
         let open = p.clone();
         Some(
-            crate::glass::plate(radius::PANEL)
+            crate::glass::plate(crate::design::r(radius::PANEL))
                 .flex()
                 .flex_col()
                 .p(px(24.))
@@ -887,7 +891,7 @@ impl Launcher {
                 .child(
                     div()
                         .mt(px(20.))
-                        .font_family(horizon_theme::glass::DISPLAY_FONT)
+                        .font_family(crate::design::display())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(24.))
                         .line_height(px(30.))

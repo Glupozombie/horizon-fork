@@ -123,7 +123,7 @@ pub(super) struct Built {
 
 /// A section's card (`hzl-glass rounded-[20px] p-2`).
 fn card() -> Div {
-    crate::glass::plate(radius::PANEL)
+    crate::glass::plate(crate::design::r(radius::PANEL))
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -144,7 +144,7 @@ fn section(i: usize) -> Div {
             .child(ui::icon(icon, 18., ui::color(ui::look().accent)))
             .child(
                 ui::text(17., FontWeight::SEMIBOLD, ink::FULL)
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .child(tr(label).to_string()),
             ),
     )
@@ -158,7 +158,7 @@ fn tile(lead: AnyElement, title: String, note: String, action: AnyElement) -> Di
         .flex_col()
         .flex_1()
         .min_w(px(140.))
-        .rounded(px(radius::LARGE))
+        .rounded(px(crate::design::r(radius::LARGE)))
         .bg(white(0.045))
         .border_1()
         .border_color(white(ui::edge::REST))
@@ -248,7 +248,7 @@ impl Launcher {
                     .gap(px(8.))
                     .h(px(36.))
                     .px(px(14.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .bg(white(0.05))
                     .hover(|s| s.bg(white(0.1)))
                     .cursor_pointer()
@@ -376,7 +376,7 @@ impl Launcher {
                 .gap(px(8.))
                 .child(field)
                 .child(
-                    crate::glass::plate(radius::PANEL)
+                    crate::glass::plate(crate::design::r(radius::PANEL))
                         .id("settings-nav-strip")
                         .flex_none()
                         .w_full()
@@ -423,7 +423,7 @@ impl Launcher {
                     }
                 });
             }))
-            .rounded(px(radius::PANEL))
+            .rounded(px(crate::design::r(radius::PANEL)))
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -464,7 +464,7 @@ impl Launcher {
                     .pr(px(48.))
                     .child(
                         ui::text(22., FontWeight::SEMIBOLD, ink::FULL)
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
+                            .font_family(crate::design::display())
                             .child(tr("Settings").to_string()),
                     ),
             )
@@ -490,7 +490,7 @@ impl Launcher {
             "cancel-01",
             36.,
             18.,
-            radius::CONTROL,
+            crate::design::r(radius::CONTROL),
             false,
             &t,
         )
@@ -863,10 +863,10 @@ pub(super) fn nav_item(
         .min_h(px(if wide { 40. } else { 34. }))
         .py(px(if sub.is_some() { 6. } else { 0. }))
         .px(px(if wide { 12. } else { 10. }))
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .border_1()
         .cursor_pointer()
-        .font_family(horizon_theme::glass::FONT)
+        .font_family(crate::design::font())
         .text_size(px(14.))
         .active(|s| s.bg(white(0.1)));
     let d = if on {
@@ -880,7 +880,12 @@ pub(super) fn nav_item(
         d.border_color(gpui::transparent_black())
             .text_color(white(0.7))
             .hover(|s| s.text_color(white(ink::FULL)))
-            .child(ui::hover_edge(&id, radius::ROW, 0.06, true))
+            .child(ui::hover_edge(
+                &id,
+                crate::design::r(radius::ROW),
+                0.06,
+                true,
+            ))
     };
     let d = d
         .child(
@@ -924,7 +929,7 @@ impl Launcher {
             .pl(px(12.))
             .pr(px(6.))
             .overflow_hidden()
-            .rounded(px(radius::ROW))
+            .rounded(px(crate::design::r(radius::ROW)))
             .bg(white(if focused { 0.11 } else { 0.06 }))
             .border_1()
             .border_color(if focused {
@@ -932,9 +937,9 @@ impl Launcher {
             } else {
                 white(ui::edge::REST)
             })
-            .child(ui::back_edge(radius::ROW, 0., true))
+            .child(ui::back_edge(crate::design::r(radius::ROW), 0., true))
             .cursor_text()
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(14.))
             .child(ui::icon(
                 "search-01",

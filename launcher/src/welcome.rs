@@ -77,7 +77,7 @@ impl Launcher {
             .pb(px(14.))
             .child(
                 div()
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(28.))
                     .line_height(px(34.))
@@ -179,7 +179,7 @@ impl Launcher {
                     },
                 )),
             );
-        let card = ui::dialog_plate(radius::MODAL)
+        let card = ui::dialog_plate(crate::design::r(radius::MODAL))
             .id("welcome-card")
             .occlude()
             .flex()

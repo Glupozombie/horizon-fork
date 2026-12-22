@@ -263,7 +263,7 @@ fn fold(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .border_1()
         .border_color(if warn {
             ui::warn().opacity(0.65)
@@ -427,7 +427,7 @@ impl Launcher {
                     .gap(px(16.))
                     .px(px(16.))
                     .py(px(10.))
-                    .rounded(px(radius::ROW))
+                    .rounded(px(crate::design::r(radius::ROW)))
                     .opacity(0.45)
                     .child(version_choice_text(title, badge, note).flex_1())
                     .child(tick(false, soft));

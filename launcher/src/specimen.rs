@@ -74,7 +74,7 @@ fn tabular_demo() -> gpui::Div {
             .px(px(16.))
             .whitespace_nowrap()
             .text_color(on_accent)
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(play_text);
@@ -105,7 +105,7 @@ fn tabular_demo() -> gpui::Div {
                     .overflow_hidden()
                     .border_1()
                     .border_color(accent.opacity(0.5))
-                    .rounded(px(radius::LARGE))
+                    .rounded(px(crate::design::r(radius::LARGE)))
                     .bg(accent.opacity(0.35))
                     .child(
                         div()

@@ -1061,7 +1061,11 @@ impl Launcher {
                             | Field::AddPlayer
                             | Field::DeleteServer
                     ),
-                    |d| d.h(px(36.)).px(px(12.)).rounded(px(radius::CONTROL)),
+                    |d| {
+                        d.h(px(36.))
+                            .px(px(12.))
+                            .rounded(px(crate::design::r(radius::CONTROL)))
+                    },
                 )
                 // The instance dialog's are the large `FIELD_LG`: 48 px, 15 px text, white at 6 %,
                 // 10 % while typed in.
@@ -1085,7 +1089,7 @@ impl Launcher {
                 .when(f == Field::AccentHex, |d| {
                     d.h(px(36.))
                         .px(px(12.))
-                        .rounded(px(radius::CONTROL))
+                        .rounded(px(crate::design::r(radius::CONTROL)))
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                 })
@@ -1120,9 +1124,9 @@ impl Launcher {
                                 | Field::DeleteServer
                         );
                         d.child(crate::glass_ui::focus_ring(if small {
-                            radius::CONTROL
+                            crate::design::r(radius::CONTROL)
                         } else {
-                            radius::ROW
+                            crate::design::r(radius::ROW)
                         }))
                     },
                 )

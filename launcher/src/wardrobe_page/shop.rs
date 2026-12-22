@@ -308,7 +308,7 @@ impl Launcher {
                 cx.notify();
             },
         ));
-        glass::plate(radius::PANEL)
+        glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .items_center()
             .justify_between()
@@ -576,7 +576,7 @@ impl Launcher {
                 .w(px(w))
                 .h(px(h))
                 .overflow_hidden()
-                .rounded(px(radius::PANEL))
+                .rounded(px(crate::design::r(radius::PANEL)))
                 .cursor_pointer()
                 .children(ground(colour, if up { 0.5 } else { 0.36 }))
                 .border_1()
@@ -641,7 +641,7 @@ impl Launcher {
                 .gap(px(12.))
                 .children(title.map(|s| {
                     div()
-                        .font_family(horizon_theme::glass::HEADING_FONT)
+                        .font_family(crate::design::heading())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(22.))
                         .text_color(ui::white(ink::FULL))
@@ -780,7 +780,7 @@ impl Launcher {
             .w_full()
             .h(px(HERO.1))
             .overflow_hidden()
-            .rounded(px(radius::MODAL))
+            .rounded(px(crate::design::r(radius::MODAL)))
             .cursor_pointer()
             .children(ground(accent, 0.0).into_iter().take(1))
             .child(
@@ -814,7 +814,7 @@ impl Launcher {
                     .pr(px(36.))
                     .child(
                         div()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
+                            .font_family(crate::design::display())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(40.))
                             .line_height(px(44.))
@@ -887,7 +887,7 @@ impl Launcher {
             .p(px(20.))
             .relative()
             .overflow_hidden()
-            .rounded(px(radius::MODAL))
+            .rounded(px(crate::design::r(radius::MODAL)))
             .children(ground(colour, 0.36))
             .border_1()
             .border_color(ui::white(0.10))
@@ -906,7 +906,7 @@ impl Launcher {
             .min_w_0()
             .child(
                 div()
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(38.))
                     .line_height(px(42.))
@@ -976,7 +976,7 @@ impl Launcher {
             .h(px(PIECE.1))
             .overflow_hidden()
             .relative()
-            .rounded(px(radius::LARGE))
+            .rounded(px(crate::design::r(radius::LARGE)))
             .children(ground(colour, 0.3))
             .border_1()
             .border_color(ui::white(0.08))

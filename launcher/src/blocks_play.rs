@@ -322,6 +322,27 @@ impl Launcher {
             }
         }
 
+        if t.glass && design::active() {
+            let mut notices: Vec<AnyElement> = Vec::new();
+            notices.extend(self.prepare_notice(cx).map(IntoElement::into_any_element));
+            notices.extend(
+                (self.client_error.clone())
+                    .map(|e| glass_home::play_notice(e, &t).into_any_element()),
+            );
+            notices.extend(steps.map(IntoElement::into_any_element));
+            notices.extend(
+                self.glass_build_notice(cx)
+                    .map(IntoElement::into_any_element),
+            );
+            if let Some(crash) = self.crash.clone() {
+                notices.push(self.crash_notice(crash, cx).into_any_element());
+            }
+            notices.extend(self.api_notice(cx).map(IntoElement::into_any_element));
+            notices
+                .extend((self.stale_list.clone()).map(|text| notice(text, &t).into_any_element()));
+            return self.design_home(&tag, prepared || java.is_some(), notices, cx);
+        }
+
         // The glass look's head (the mockup's `HomeView`) replaces the banner; the preparation's
         // steps stay right under it, where the player looks after pressing Play.
         let banner = if t.glass {

@@ -238,7 +238,7 @@ impl NavStrip {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .bg(ui::white(fill::BUTTON))
             .child(
                 ui::icon("arrow-right-01", 18., ui::white(ink::FULL)).when(!right, |glyph| {

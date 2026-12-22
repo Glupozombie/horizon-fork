@@ -113,7 +113,7 @@ fn steady_plates(mut look: tokens::glass::Glass, base: u32) -> tokens::glass::Gl
 }
 
 /// `c`, darkened in small OKLab steps until it reads at 4.5:1 on white; unchanged if it does.
-fn readable_on_white(mut c: u32) -> u32 {
+pub(crate) fn readable_on_white(mut c: u32) -> u32 {
     for _ in 0..60 {
         if tokens::contrast(c, 0xffffff) >= 4.5 {
             break;

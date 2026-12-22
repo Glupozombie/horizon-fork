@@ -571,7 +571,6 @@ mod tests {
 
     #[test]
     fn topbar_search_and_tight_thresholds_make_room_for_smp_and_sponsor() {
-
         assert!(topbar_tight(1040., true));
         assert!(!topbar_tight(1080., true));
         assert!(!topbar_tight(1040., false));
@@ -703,7 +702,9 @@ mod tests {
         let tight = topbar_tight(width, has_smp);
         let pill = if has_smp {
             match SmpPillLayout::for_window(width, !signed_in) {
-                SmpPillLayout::Wide { show_online_word: true } => 240.,
+                SmpPillLayout::Wide {
+                    show_online_word: true,
+                } => 240.,
                 SmpPillLayout::Wide { .. } => 200.,
                 SmpPillLayout::Medium => 130.,
                 SmpPillLayout::Slim => 96.,

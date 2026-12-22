@@ -49,6 +49,9 @@ pub fn light() -> bool {
 
 /// A solid control's fill (`SOLID`'s white, the sliders' knob): white, or the ink in light.
 pub fn paper() -> Hsla {
+    if let Some(skin) = crate::design::skin() {
+        return color(skin.ink);
+    }
     if light() {
         color(INK)
     } else {
@@ -58,6 +61,9 @@ pub fn paper() -> Hsla {
 
 /// Text on [`paper`].
 pub fn on_paper() -> Hsla {
+    if let Some(skin) = crate::design::skin() {
+        return color(skin.page);
+    }
     if light() {
         gpui::white()
     } else {
@@ -196,12 +202,14 @@ pub fn wide_field(field: Stateful<Div>, focused: bool) -> Stateful<Div> {
         .h(px(44.))
         .px(px(16.))
         .border_0()
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .bg(white(if focused { 0.11 } else { 0.07 }))
-        .font_family(horizon_theme::glass::FONT)
+        .font_family(crate::design::font())
         .text_size(px(14.))
         .relative()
-        .when(focused, |d| d.child(focus_ring(radius::ROW)))
+        .when(focused, |d| {
+            d.child(focus_ring(crate::design::r(radius::ROW)))
+        })
 }
 
 /// The mockup's focus ring (`.hzl :focus-visible`: 2 px of the accent's soft shade) over a
@@ -266,7 +274,9 @@ pub fn glows(shadows: Vec<gpui::BoxShadow>) -> Vec<gpui::BoxShadow> {
 /// White at `a`: the dark look's ink and fills. In light, the ink at `a`, so every part keeps
 /// its weight on the light plates.
 pub fn white(a: f32) -> Hsla {
-    if light() {
+    if let Some(skin) = crate::design::skin() {
+        color(skin.ink).opacity(a)
+    } else if light() {
         color(INK).opacity(a)
     } else {
         gpui::white().opacity(a)
@@ -281,7 +291,7 @@ pub fn color(c: u32) -> Hsla {
 /// Text at `size` px in Geist, white at `a`, at `weight`.
 pub fn text(size: f32, weight: FontWeight, a: f32) -> Div {
     div()
-        .font_family(horizon_theme::glass::FONT)
+        .font_family(crate::design::font())
         .text_size(px(size))
         .line_height(px((size * 1.4).round()))
         .font_weight(weight)
@@ -633,7 +643,7 @@ pub fn row(id: impl Into<SharedString>, current: bool, pr: f32, t: &Theme) -> St
         .w_full()
         .p(px(8.))
         .pr(px(pr))
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .border_1()
         .cursor_pointer();
     // The one shown: tinted with the accent and outlined in it.
@@ -643,7 +653,7 @@ pub fn row(id: impl Into<SharedString>, current: bool, pr: f32, t: &Theme) -> St
     } else {
         d.border_color(gpui::transparent_black()).child(hover_edge(
             &id,
-            radius::ROW,
+            crate::design::r(radius::ROW),
             fill::ROW_HOVER,
             true,
         ))
@@ -751,16 +761,16 @@ pub fn nav_tab(
                 .items_center()
                 .h(px(40.))
                 .px(px(13.))
-                .rounded(px(radius::CONTROL))
+                .rounded(px(crate::design::r(radius::CONTROL)))
                 .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(14.5))
                 .line_height(px(20.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(if open { ink::FULL } else { ink::MUTED }))
                 .when(!open, |d| {
                     d.hover(|s| s.text_color(white(ink::FULL)))
-                        .child(back_tint(radius::CONTROL, white(0.04)))
+                        .child(back_tint(crate::design::r(radius::CONTROL), white(0.04)))
                 })
                 .child(div().relative().child(label))
                 .child(bar),
@@ -777,7 +787,7 @@ const POPOVER_PADDING: f32 = 6.;
 
 /// Width needed to fit the longest translated row, including the icon and both paddings.
 pub fn menu_content_width(window: &Window, labels: &[&str]) -> f32 {
-    let font = gpui::font(horizon_theme::glass::FONT);
+    let font = gpui::font(crate::design::font());
     let widest = labels
         .iter()
         .map(|&label| {
@@ -831,11 +841,13 @@ pub fn menu_row(
         .h(px(40.))
         .w_full()
         .px(px(MENU_ROW_PADDING))
-        .rounded(px(radius::CONTROL))
+        .rounded(px(crate::design::r(radius::CONTROL)))
         .cursor_pointer()
-        .child(hover_fade(&id, layer(radius::CONTROL), move |d, a| {
-            d.bg(hover_color.opacity(hover_color.a * a))
-        }))
+        .child(hover_fade(
+            &id,
+            layer(crate::design::r(radius::CONTROL)),
+            move |d, a| d.bg(hover_color.opacity(hover_color.a * a)),
+        ))
         .child(icon(name, MENU_ICON_SIZE, icon_color).relative())
         .child(
             text(MENU_FONT_SIZE, FontWeight::NORMAL, 1.)
@@ -852,7 +864,7 @@ pub fn menu_row(
 /// material beside them), round at 16 with 6 px around its rows, a shadow setting it above the
 /// card under it.
 pub fn popover(width: f32) -> Div {
-    crate::glass::plate(radius::POPOVER)
+    crate::glass::plate(crate::design::r(radius::POPOVER))
         .shadow_lg()
         .w(px(width))
         .p(px(POPOVER_PADDING))
@@ -915,7 +927,7 @@ pub fn solid(
             .min_h(px(h))
             .py(px(4.))
             .px(px(16.))
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .text_center()
             .bg(paper())
             .border_1()
@@ -931,7 +943,7 @@ pub fn solid(
                 }])
             })
             .active(|s| s.opacity(0.85))
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(size))
             .font_weight(FontWeight::MEDIUM)
             .text_color(on_paper())
@@ -960,12 +972,13 @@ pub fn menu_item(
         .w_full()
         .px(px(12.))
         .py(px(8.))
-        .rounded(px(radius::CONTROL))
+        .rounded(px(crate::design::r(radius::CONTROL)))
         .when(!locked, |d| {
-            d.cursor_pointer()
-                .child(hover_fade(&id, layer(radius::CONTROL), |d, a| {
-                    d.bg(white(0.07 * a))
-                }))
+            d.cursor_pointer().child(hover_fade(
+                &id,
+                layer(crate::design::r(radius::CONTROL)),
+                |d, a| d.bg(white(0.07 * a)),
+            ))
         })
         .child(
             div()
@@ -1010,11 +1023,13 @@ pub fn pick_row(
         .h(px(36.))
         .w_full()
         .px(px(12.))
-        .rounded(px(radius::CONTROL))
+        .rounded(px(crate::design::r(radius::CONTROL)))
         .cursor_pointer()
-        .child(hover_fade(&id, layer(radius::CONTROL), |d, a| {
-            d.bg(white(0.07 * a))
-        }))
+        .child(hover_fade(
+            &id,
+            layer(crate::design::r(radius::CONTROL)),
+            |d, a| d.bg(white(0.07 * a)),
+        ))
         .child(
             text(14., FontWeight::NORMAL, ink::FULL)
                 .relative()
@@ -1054,17 +1069,22 @@ pub fn quiet_icon(
         .gap(px(8.))
         .h(px(h))
         .px(px(14.))
-        .rounded(px(radius::CONTROL))
+        .rounded(px(crate::design::r(radius::CONTROL)))
         .bg(white(fill::BUTTON))
         .border_1()
         .border_color(white(edge::REST))
         .active(|s| s.bg(white(0.18)))
         .cursor_pointer()
-        .font_family(horizon_theme::glass::FONT)
+        .font_family(crate::design::font())
         .text_size(px(14.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(white(ink::FULL))
-        .child(hover_edge(&id, radius::CONTROL, 0.06, true))
+        .child(hover_edge(
+            &id,
+            crate::design::r(radius::CONTROL),
+            0.06,
+            true,
+        ))
         .children(name.map(|n| icon(n, 16., white(ink::FULL)).relative()))
         .child(div().relative().child(label.into()));
     keyboard(track_hover(d, id), t)
@@ -1083,13 +1103,13 @@ pub fn list_row(
     let id = id.into();
     let key = id.clone();
     let fill = if held && !hover_is(&id) {
-        layer(radius::ROW)()
+        layer(crate::design::r(radius::ROW))()
             .bg(white(fill::ROW_HOVER))
             .border_1()
             .border_color(white(edge::HOVER))
             .into_any_element()
     } else {
-        hover_fill(&id, radius::ROW, 0., fill::ROW_HOVER)
+        hover_fill(&id, crate::design::r(radius::ROW), 0., fill::ROW_HOVER)
     };
     let d = div()
         .id(id.clone())
@@ -1100,7 +1120,7 @@ pub fn list_row(
         .w_full()
         .px(px(12.))
         .py(px(10.))
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .child(fill)
         .on_hover(move |hovered, window, cx| {
             note_hover(&key, *hovered, window);
@@ -1158,7 +1178,7 @@ pub fn empty_button(
         .gap(px(8.))
         .h(px(38.))
         .px(px(16.))
-        .rounded(px(radius::CONTROL))
+        .rounded(px(crate::design::r(radius::CONTROL)))
         .bg(white(fill::BUTTON))
         .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
         .cursor_pointer()
@@ -1223,7 +1243,7 @@ pub fn field(focused: bool, invalid: bool) -> Div {
         .h(px(44.))
         .px(px(16.))
         .overflow_hidden()
-        .rounded(px(radius::ROW))
+        .rounded(px(crate::design::r(radius::ROW)))
         .bg(bg)
         .border_1()
         .border_color(if invalid {
@@ -1233,8 +1253,8 @@ pub fn field(focused: bool, invalid: bool) -> Div {
         } else {
             white(edge::REST)
         })
-        .child(back_edge(radius::ROW, 0., true))
-        .font_family(horizon_theme::glass::FONT)
+        .child(back_edge(crate::design::r(radius::ROW), 0., true))
+        .font_family(crate::design::font())
         .text_size(px(14.))
 }
 
@@ -1334,8 +1354,8 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
         .gap(px(8.))
         .h(px(36.))
         .px(px(14.))
-        .rounded(px(radius::CONTROL))
-        .font_family(horizon_theme::glass::FONT)
+        .rounded(px(crate::design::r(radius::CONTROL)))
+        .font_family(crate::design::font())
         .text_size(px(14.))
         .line_height(px(20.))
         .font_weight(FontWeight::MEDIUM);
@@ -1566,14 +1586,19 @@ pub fn pill_tab(id: impl Into<SharedString>, on: bool, h: f32, t: &Theme) -> Sta
                 .gap(px(7.))
                 .h(px(h))
                 .px(px(12.))
-                .rounded(px(radius::CONTROL))
+                .rounded(px(crate::design::r(radius::CONTROL)))
                 .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(if on { ink::FULL } else { ink::BODY }))
                 .when(!on, |d| {
-                    d.child(hover_edge(&id, radius::CONTROL, 0.05, false))
-                        .hover(|s| s.text_color(white(ink::FULL)))
+                    d.child(hover_edge(
+                        &id,
+                        crate::design::r(radius::CONTROL),
+                        0.05,
+                        false,
+                    ))
+                    .hover(|s| s.text_color(white(ink::FULL)))
                 }),
             id,
         ),
@@ -1604,7 +1629,7 @@ pub fn pill_strip(
             .absolute()
             .top(px(top))
             .h(px(h))
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .bg(grad(180., white(0.16), white(0.07)))
             .border_1()
             .border_color(white(edge::STRONG))
@@ -1647,7 +1672,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .flex_none()
         .gap(px(2.))
         .p(px(3.))
-        .rounded(px(radius::LARGE))
+        .rounded(px(crate::design::r(radius::LARGE)))
         .bg(white(0.04))
         .border_1()
         .border_color(white(edge::REST))
@@ -1666,9 +1691,9 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             .justify_center()
             .h(px(32.))
             .px(px(12.))
-            .rounded(px(radius::CONTROL - 1.))
+            .rounded(px(crate::design::r(radius::CONTROL) - 1.))
             .cursor_pointer()
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(13.5))
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
@@ -1688,7 +1713,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             .absolute()
             .top(px(3.))
             .bottom(px(3.))
-            .rounded(px(radius::CONTROL - 1.))
+            .rounded(px(crate::design::r(radius::CONTROL) - 1.))
             .border_1()
             .border_color(color(look().accent).opacity(0.6))
             .bg(color(look().accent).opacity(0.2))
@@ -1735,11 +1760,11 @@ impl Render for Tip {
             .max_w(px(360.))
             .px(px(10.))
             .py(px(6.))
-            .rounded(px(radius::CONTROL))
+            .rounded(px(crate::design::r(radius::CONTROL)))
             .bg(rgb(look().base))
             .border_1()
             .border_color(white(0.12))
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(13.))
             .text_color(white(ink::FULL))
             .child(self.0.clone())

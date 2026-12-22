@@ -61,7 +61,7 @@ impl Launcher {
             }
             cx.notify();
         });
-        let card = ui::dialog_plate(radius::MODAL)
+        let card = ui::dialog_plate(crate::design::r(radius::MODAL))
             .id("create-card")
             .occlude()
             .flex()
@@ -166,7 +166,7 @@ impl Launcher {
             .h_full()
             .p(px(28.))
             .overflow_y_scroll()
-            .rounded_l(px(radius::MODAL))
+            .rounded_l(px(crate::design::r(radius::MODAL)))
             .bg(white(0.035))
             .child(ui::text(13., FontWeight::MEDIUM, ink::QUIET).child(tr("New server")))
             .child(
@@ -183,7 +183,7 @@ impl Launcher {
                 div()
                     .mt(px(20.))
                     .truncate()
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
+                    .font_family(crate::design::display())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(30.))
                     .line_height(px(32.))
@@ -240,7 +240,7 @@ impl Launcher {
                     .min_w_0()
                     .child(
                         div()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
+                            .font_family(crate::design::display())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(size))
                             .line_height(px(size * 1.25))
@@ -261,7 +261,7 @@ impl Launcher {
                     "cancel-01",
                     36.,
                     18.,
-                    radius::CONTROL,
+                    crate::design::r(radius::CONTROL),
                     false,
                     &t,
                 )
@@ -396,7 +396,7 @@ impl Launcher {
                 .flex()
                 .gap(px(4.))
                 .p(px(4.))
-                .rounded(px(radius::LARGE))
+                .rounded(px(crate::design::r(radius::LARGE)))
                 .bg(white(0.04))
         };
         let difficulties = strip().children(DIFFICULTIES.iter().map(|&(id, label)| {
@@ -408,9 +408,9 @@ impl Launcher {
                     .items_center()
                     .h(px(40.))
                     .px(px(16.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .cursor_pointer()
-                    .font_family(horizon_theme::glass::FONT)
+                    .font_family(crate::design::font())
                     .text_size(px(14.))
                     .when(on, |d| {
                         d.bg(white(fill::BUTTON_HOVER))
@@ -439,7 +439,7 @@ impl Launcher {
                     .items_center()
                     .justify_center()
                     .size(px(40.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .cursor_pointer()
                     .hover(|s| s.bg(white(fill::BUTTON)))
                     .child(ui::icon(icon, 17., white(ink::FULL))),
@@ -522,7 +522,7 @@ impl Launcher {
             .justify_between()
             .gap(px(24.))
             .p(px(16.))
-            .rounded(px(radius::POPOVER))
+            .rounded(px(crate::design::r(radius::POPOVER)))
             .bg(white(0.04))
             .child(
                 div()
@@ -597,7 +597,7 @@ impl Launcher {
                 .flex()
                 .items_center()
                 .h(px(44.))
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .bg(white(fill::ROW_HOVER))
                 .child(
                     div()
@@ -655,7 +655,7 @@ impl Launcher {
                 .bg(white(fill::BUTTON))
                 .cursor_pointer()
                 .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(ink::FULL))
@@ -676,7 +676,7 @@ impl Launcher {
                 .items_center()
                 .h(px(44.))
                 .pr(px(6.))
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .bg(white(if focused { fill::BUTTON } else { 0.04 }))
                 .child(self.field(Field::Players, "Add a friend's name", 170., cx))
                 .child(add),
@@ -746,7 +746,7 @@ impl Launcher {
         }));
         let read = div()
             .id("create-eula-read")
-            .font_family(horizon_theme::glass::FONT)
+            .font_family(crate::design::font())
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(ui::color(look.accent_soft))
@@ -780,9 +780,9 @@ impl Launcher {
                 .items_center()
                 .h(px(48.))
                 .px(px(20.))
-                .rounded(px(radius::ROW))
+                .rounded(px(crate::design::r(radius::ROW)))
                 .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(ink::BODY))
@@ -800,11 +800,11 @@ impl Launcher {
                 .justify_center()
                 .h(px(48.))
                 .px(px(32.))
-                .rounded(px(radius::LARGE))
+                .rounded(px(crate::design::r(radius::LARGE)))
                 .bg(accent)
                 .cursor_pointer()
                 .hover(move |s| s.bg(lit))
-                .font_family(horizon_theme::glass::FONT)
+                .font_family(crate::design::font())
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ui::color(look.on_accent))
@@ -876,7 +876,7 @@ fn create_foot_row(
         .gap(px(8.))
         .px(px(36.))
         .py(px(20.))
-        .rounded_br(px(radius::MODAL))
+        .rounded_br(px(crate::design::r(radius::MODAL)))
         .bg(white(0.03))
         .debug_selector(|| "create-foot".into())
         .children(status)

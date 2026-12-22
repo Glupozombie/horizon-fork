@@ -1008,7 +1008,7 @@ impl Launcher {
                 div()
                     .h(px(h))
                     .w_full()
-                    .rounded(px(radius::ROW))
+                    .rounded(px(crate::design::r(radius::ROW)))
                     .bg(ui::white(0.06))
             };
             return page.child(
@@ -1040,7 +1040,7 @@ impl Launcher {
                 .map_or(id.to_owned(), |e| e.name(lang).to_owned())
         };
         // The slots, one row each.
-        let mut slots = glass::plate(radius::PANEL)
+        let mut slots = glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -1063,7 +1063,7 @@ impl Launcher {
                     .flex_col()
                     .px(px(12.))
                     .py(px(8.))
-                    .rounded(px(radius::ROW))
+                    .rounded(px(crate::design::r(radius::ROW)))
                     .cursor_pointer()
                     .when(chosen, |d| d.bg(ui::white(fill::ACTIVE)))
                     .when(!chosen, |d| d.hover(|s| s.bg(ui::white(0.05))))
@@ -1145,7 +1145,7 @@ impl Launcher {
                     .items_center()
                     .justify_center()
                     .size(px(34.))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(px(crate::design::r(radius::CONTROL)))
                     .cursor_pointer()
                     .hover(|s| s.bg(ui::white(fill::HOVER)))
                     .child(arrow),
@@ -1169,7 +1169,7 @@ impl Launcher {
             )
             .child(turn("wardrobe-turn-right", 90., "Turn right", cx))
             .child(reset);
-        let player = glass::plate(radius::PANEL)
+        let player = glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .flex_col()
             .items_center()
@@ -1207,7 +1207,7 @@ impl Launcher {
                 .gap(px(2.))
                 .w(px(136.))
                 .p(px(12.))
-                .rounded(px(radius::LARGE))
+                .rounded(px(crate::design::r(radius::LARGE)))
                 .cursor_pointer()
                 .bg(ui::white(0.045))
                 .when(on, |d| {
@@ -1295,7 +1295,7 @@ impl Launcher {
                 })),
             );
         }
-        let owned = glass::plate(radius::PANEL)
+        let owned = glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -1334,11 +1334,14 @@ impl Launcher {
             .map(|(s, _)| s.clone());
         page.children(toast.map(|s| {
             div().flex().justify_center().child(
-                glass::float(radius::POPOVER).px(px(16.)).py(px(12.)).child(
-                    ui::text(13., FontWeight::NORMAL, ink::FULL)
-                        .relative()
-                        .child(s),
-                ),
+                glass::float(crate::design::r(radius::POPOVER))
+                    .px(px(16.))
+                    .py(px(12.))
+                    .child(
+                        ui::text(13., FontWeight::NORMAL, ink::FULL)
+                            .relative()
+                            .child(s),
+                    ),
             )
         }))
     }
@@ -1369,7 +1372,7 @@ impl Launcher {
             this.start_sign_in();
             cx.notify();
         }));
-        glass::plate(radius::PANEL)
+        glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .items_center()
             .justify_between()
@@ -1422,7 +1425,7 @@ impl Launcher {
     fn wardrobe_banner(&self, w: &Wardrobe, cx: &mut Context<Self>) -> Option<Div> {
         let t = self.theme;
         let row = |said: String| {
-            glass::plate(radius::PANEL)
+            glass::plate(crate::design::r(radius::PANEL))
                 .flex()
                 .items_center()
                 .gap(px(16.))
@@ -1548,7 +1551,7 @@ impl Launcher {
             }
         };
         let hidden = Others::effective(prefs.others, owns) == Others::Hidden;
-        glass::plate(radius::PANEL)
+        glass::plate(crate::design::r(radius::PANEL))
             .flex()
             .flex_wrap()
             .gap(px(24.))

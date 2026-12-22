@@ -30,7 +30,7 @@ impl Launcher {
             .id("packs")
             .flex()
             .flex_col()
-            .rounded(px(radius::ROW))
+            .rounded(px(crate::design::r(radius::ROW)))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(white(fill::ROW_HOVER)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_packs(paths.paths().to_vec());
@@ -178,7 +178,7 @@ impl Launcher {
                     "delete-02",
                     36.,
                     17.,
-                    radius::CONTROL,
+                    crate::design::r(radius::CONTROL),
                     false,
                     &t,
                 )
@@ -255,7 +255,7 @@ impl Launcher {
                             "folder-01",
                             32.,
                             17.,
-                            radius::CONTROL,
+                            crate::design::r(radius::CONTROL),
                             false,
                             &t,
                         )
@@ -294,7 +294,7 @@ impl Launcher {
                         div()
                             .w_full()
                             .aspect_ratio(16. / 9.)
-                            .rounded(px(radius::ROW))
+                            .rounded(px(crate::design::r(radius::ROW)))
                             .overflow_hidden()
                             .bg(white(fill::HOVER))
                             .children(picture),

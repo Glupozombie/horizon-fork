@@ -63,6 +63,8 @@ struct Pieces {
     plain: bool,
     /// Solid plates' 1 px edge (an OLED theme's), opaque.
     edge: Option<u32>,
+    /// A design's own plate and menu colours ([`set_skin`]), drawn solid.
+    skin: Option<(u32, u32)>,
     /// Full-window backdrop images baked once per window size/look/generation.
     full_glass: Option<Arc<RenderImage>>,
     full_float: Option<Arc<RenderImage>>,
@@ -88,6 +90,7 @@ thread_local! {
         light: false,
         plain: false,
         edge: None,
+        skin: None,
         full_glass: None,
         full_float: None,
         full_size: (0., 0.),
@@ -107,10 +110,23 @@ pub fn set_plain(plain: bool, edge: Option<u32>) {
     });
 }
 
+/// A design's plate and menu colours: plates are drawn solid in them, with no glass behind. None
+/// for the glass look's own.
+pub fn set_skin(skin: Option<(u32, u32)>) {
+    PIECES.with_borrow_mut(|p| {
+        if p.skin != skin {
+            p.skin = skin;
+            p.generation += 1;
+        }
+    });
+}
+
 /// A solid plate's fill: the look's plate in the dark, white at a light plate's opacity in the
 /// light (the dark plate under the light look's dark text did not read).
 fn solid_fill(p: &Pieces, kind: Kind) -> gpui::Hsla {
-    if p.light {
+    if let Some((plate, float)) = p.skin {
+        rgb(if kind == Kind::Float { float } else { plate }).into()
+    } else if p.light {
         let a = if kind == Kind::Float {
             LIGHT_FLOAT
         } else {
@@ -126,7 +142,7 @@ impl Pieces {
     /// Plates drawn as a plain fill: the light look's, and performance mode's or an OLED theme's
     /// (`plain`), unless the look frosts its own painted sky (Taiga's light one too).
     fn solid(&self) -> bool {
-        (self.light || self.plain) && !self.look.own_sky
+        self.skin.is_some() || (self.light || self.plain) && !self.look.own_sky
     }
 
     /// Plates drawn as the light look's flat white pieces.
@@ -374,7 +390,7 @@ pub fn content_paint_ack() -> impl IntoElement {
 /// reads as a surface rather than as fog over the scene.
 fn edge() -> gpui::Hsla {
     PIECES.with_borrow(|p| match p.edge {
-        Some(edge) if !p.light => rgb(edge).into(),
+        Some(edge) if !p.light || p.skin.is_some() => rgb(edge).into(),
         // The clean look: plates are surfaces without outlines.
         _ => gpui::transparent_black(),
     })

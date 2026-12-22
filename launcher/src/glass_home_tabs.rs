@@ -35,16 +35,7 @@ impl Launcher {
         let items: Vec<_> = tabs
             .into_iter()
             .map(|(tab, count)| {
-                let (name, icon) = match tab {
-                    HomeTab::Overview => (tr("Overview"), "dashboard-square-01"),
-                    HomeTab::Mods => (tr("Mods"), "puzzle"),
-                    HomeTab::Packs => (tr("Resource Packs"), "image-01"),
-                    HomeTab::Shaders => (tr("Shaders"), "flash"),
-                    HomeTab::Worlds => (tr("Worlds"), "earth"),
-                    HomeTab::Multiplayer => (tr("Servers"), "user-multiple-02"),
-                    HomeTab::Screenshots => (tr("Screenshots"), "image-01"),
-                    HomeTab::Console => (tr("Log"), "computer-terminal-01"),
-                };
+                let (name, icon) = tab_label(tab);
                 let on = shown && tab == open;
                 let ink_of = white(if on { ink::FULL } else { ink::BODY });
                 ui::pill_tab(format!("home-tab-{tab:?}"), on, 38., &t)
@@ -113,29 +104,7 @@ impl Launcher {
             .pb(px(4.))
             .child(crate::glass::measure(self.home_strip.clone()));
         let strip = ui::pill_strip("home-tabs", active, 38., 8., row, items).w_full();
-        let body: Option<AnyElement> = match open {
-            _ if !shown => None,
-            // The glass look has no Overview: its pieces live in their own tabs, Versions has the
-            // patch notes, and what Play needs sits above the tabs.
-            HomeTab::Overview => None,
-            HomeTab::Mods => Some(self.glass_instance_mods(cx).into_any_element()),
-            HomeTab::Worlds => self.glass_worlds(cx).map(IntoElement::into_any_element),
-            HomeTab::Multiplayer => self
-                .glass_multiplayer(cx)
-                .map(IntoElement::into_any_element),
-            HomeTab::Packs => self
-                .glass_packs(PackKind::Resource, cx)
-                .map(IntoElement::into_any_element),
-            HomeTab::Shaders => self
-                .glass_packs(PackKind::Shader, cx)
-                .map(IntoElement::into_any_element),
-            HomeTab::Screenshots => Some(
-                self.glass_screenshots(cx)
-                    .map(IntoElement::into_any_element)
-                    .unwrap_or_else(|| empty_tab(tr("No screenshots yet. Press F2 in the game."))),
-            ),
-            HomeTab::Console => self.glass_console(cx).map(IntoElement::into_any_element),
-        };
+        let body = shown.then(|| self.home_tab_body(open, cx)).flatten();
         div()
             .relative()
             // A press on the panel stays here: one outside it, on Home, closes it.
@@ -183,6 +152,50 @@ impl Launcher {
                     ),
                 )
             })
+    }
+
+    /// The open tab's content.
+    pub(super) fn home_tab_body(
+        &mut self,
+        open: HomeTab,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match open {
+            // The glass look has no Overview: its pieces live in their own tabs, Versions has the
+            // patch notes, and what Play needs sits above the tabs.
+            HomeTab::Overview => None,
+            HomeTab::Mods => Some(self.glass_instance_mods(cx).into_any_element()),
+            HomeTab::Worlds => self.glass_worlds(cx).map(IntoElement::into_any_element),
+            HomeTab::Multiplayer => self
+                .glass_multiplayer(cx)
+                .map(IntoElement::into_any_element),
+            HomeTab::Packs => self
+                .glass_packs(PackKind::Resource, cx)
+                .map(IntoElement::into_any_element),
+            HomeTab::Shaders => self
+                .glass_packs(PackKind::Shader, cx)
+                .map(IntoElement::into_any_element),
+            HomeTab::Screenshots => Some(
+                self.glass_screenshots(cx)
+                    .map(IntoElement::into_any_element)
+                    .unwrap_or_else(|| empty_tab(tr("No screenshots yet. Press F2 in the game."))),
+            ),
+            HomeTab::Console => self.glass_console(cx).map(IntoElement::into_any_element),
+        }
+    }
+}
+
+/// A tab's name and icon.
+pub(super) fn tab_label(tab: HomeTab) -> (&'static str, &'static str) {
+    match tab {
+        HomeTab::Overview => (tr("Overview"), "dashboard-square-01"),
+        HomeTab::Mods => (tr("Mods"), "puzzle"),
+        HomeTab::Packs => (tr("Resource Packs"), "image-01"),
+        HomeTab::Shaders => (tr("Shaders"), "flash"),
+        HomeTab::Worlds => (tr("Worlds"), "earth"),
+        HomeTab::Multiplayer => (tr("Servers"), "user-multiple-02"),
+        HomeTab::Screenshots => (tr("Screenshots"), "image-01"),
+        HomeTab::Console => (tr("Log"), "computer-terminal-01"),
     }
 }
 
