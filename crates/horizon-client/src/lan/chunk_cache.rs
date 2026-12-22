@@ -357,6 +357,9 @@ pub struct Stats {
     pub frames: CacheStats,
     /// Chunk packets written for the hubs' batches (a column counts once a tick).
     pub bodies: AtomicU64,
+    /// Nanoseconds encoding their sections and writing them, and hashing them for `chunk_ref`.
+    pub body_ns: AtomicU64,
+    pub ref_hash_ns: AtomicU64,
     /// Chunk hashes computed for clients that keep chunks, and references sent (`chunk_ref`).
     pub ref_hashes: AtomicU64,
     pub references: AtomicU64,
@@ -419,7 +422,7 @@ pub fn report() -> String {
         "{{\"policy\":\"{:?}\",\"retaining\":{},\"retained_bytes\":{},\"sections\":{},\"heights\":{},\"frames\":{},\
          \"frame_waits\":{},\"compressions\":{},\"compress_in\":{},\"compress_out\":{},\"compress_ms\":{},\
          \"worker_bytes\":{},\"batches\":{},\"batches_retaining\":{},\"guests\":{},\"guests_overlapping\":{},\
-         \"queued_bytes\":{},\"peak_queued_bytes\":{},\"bodies\":{},\"ref_hashes\":{},\"references\":{}}}",
+         \"queued_bytes\":{},\"peak_queued_bytes\":{},\"bodies\":{},\"ref_hashes\":{},\"body_us\":{},\"ref_hash_us\":{},\"references\":{}}}",
         Policy::get().gate,
         retaining(),
         retained_bytes(),
@@ -440,6 +443,8 @@ pub fn report() -> String {
         s.peak_queued_bytes.load(Relaxed),
         g(&s.bodies),
         g(&s.ref_hashes),
+        g(&s.body_ns) / 1000,
+        g(&s.ref_hash_ns) / 1000,
         g(&s.references),
     )
 }

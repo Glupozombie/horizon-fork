@@ -4690,10 +4690,14 @@ impl Hub {
             })
             .collect();
         let chunks = &columns.chunks;
+        let encoding = std::time::Instant::now();
         self.encoder.warm(chunks);
         // A column one batch takes keeps its own buffer. One that several take is
         // copied into shared storage once, and each batch queues a reference to it.
         let bodies = self.encoder.bodies_with(chunks, world, &protos);
+        super::chunk_cache::stats()
+            .body_ns
+            .fetch_add(encoding.elapsed().as_nanos() as u64, Ordering::Relaxed);
         // Before the sections' bytes are dropped: the hash lists their block entity blocks.
         let hashes: Vec<_> = bodies
             .iter()

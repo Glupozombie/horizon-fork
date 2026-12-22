@@ -151,6 +151,7 @@ impl Server {
         {
             return Some((e.hash, e.tags_at..body.len().checked_sub(e.after_tags)?));
         }
+        let started = std::time::Instant::now();
         let tags = chunk_ref::tags_range(body).ok()?;
         let mut hasher = Xxh3::with_seed(self.world.get()?.1);
         hasher.update(&body[..tags.start]);
@@ -165,6 +166,9 @@ impl Server {
             candidates: encoder.entity_candidates(chunk).into(),
         };
         stats().ref_hashes.fetch_add(1, Ordering::Relaxed);
+        stats()
+            .ref_hash_ns
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         hashes.stored += 1;
         if hashes.stored.is_multiple_of(SWEEP) {
             for level in hashes.levels.values_mut() {
