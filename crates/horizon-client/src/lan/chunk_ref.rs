@@ -25,7 +25,6 @@ use horizon_protocol::{
     chunk_ref::{self, Message},
     packets::{configuration::CustomPayload, play},
 };
-use sha2::{Digest, Sha256};
 use xxhash_rust::xxh3::Xxh3;
 
 use super::{chunk_cache::stats, chunks::ChunkEncoder};
@@ -154,37 +153,35 @@ struct Hashes {
     stored: usize,
 }
 
-/// The file in the world folder holding the random bytes that name the world to its clients.
+/// The file in the world folder holding two random numbers: the public id that names the world to
+/// its clients, then the secret key of its chunk hashes, which is never sent. Neither has anything
+/// to do with the seed.
 const ID_FILE: &str = "horizon_chunk_cache.id";
 
-/// The world's random bytes, made on first use. A world that cannot keep them names itself
-/// anew each start, which only costs its clients their cached chunks.
-fn identity(root: &Path) -> [u8; 16] {
+/// The world's id and key, made on first use. A world whose file is missing or unreadable makes
+/// new ones, which only costs its clients their cached chunks.
+fn identity(root: &Path) -> (u64, u64) {
     let path = root.join(ID_FILE);
-    if let Some(id) = std::fs::read(&path).ok().and_then(|b| b.try_into().ok()) {
-        return id;
-    }
-    let mut id = [0; 16];
-    getrandom::fill(&mut id).expect("OS random generator");
-    if let Err(e) = std::fs::create_dir_all(root).and_then(|()| std::fs::write(&path, id)) {
-        log::warn!("[chunk-cache] {}: {e}", path.display());
-    }
-    id
-}
-
-fn derive(label: &str, id: &[u8; 16]) -> u64 {
-    let digest = Sha256::new()
-        .chain_update(label)
-        .chain_update(id)
-        .finalize();
-    u64::from_le_bytes(digest[..8].try_into().unwrap())
+    let stored: Option<[u8; 16]> = std::fs::read(&path).ok().and_then(|b| b.try_into().ok());
+    let bytes = stored.unwrap_or_else(|| {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).expect("OS random generator");
+        if let Err(e) = std::fs::create_dir_all(root).and_then(|()| std::fs::write(&path, bytes)) {
+            log::warn!("[chunk-cache] {}: {e}", path.display());
+        }
+        bytes
+    });
+    let (id, key) = bytes.split_at(8);
+    (
+        u64::from_le_bytes(id.try_into().unwrap()),
+        u64::from_le_bytes(key.try_into().unwrap()),
+    )
 }
 
 /// The server's: shared by every hub and player.
 #[derive(Default)]
 pub struct Server {
-    /// What names the world to clients, and the hashes' key. Neither says anything about the
-    /// seed, which clients are never told.
+    /// [`identity`]: what names the world to clients, and the hashes' key.
     world: OnceLock<(u64, u64)>,
     hashes: Mutex<Hashes>,
 }
@@ -192,13 +189,7 @@ pub struct Server {
 impl Server {
     /// Name the world saved at `root`; until then no client is asked what it holds.
     pub fn open(&self, root: &Path) {
-        self.world.get_or_init(|| {
-            let id = identity(root);
-            (
-                derive("horizon:chunk_cache/world", &id),
-                derive("horizon:chunk_cache/key", &id),
-            )
-        });
+        self.world.get_or_init(|| identity(root));
     }
 
     /// What names the world in the query.
