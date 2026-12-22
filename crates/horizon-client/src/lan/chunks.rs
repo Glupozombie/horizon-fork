@@ -1834,7 +1834,7 @@ impl ChunkEncoder {
     /// The non-air sections of the column and its neighbours, as bits. A
     /// neighbour still a proto chunk counts too, as vanilla's light storage
     /// counts a neighbour at INITIALIZE_LIGHT (#4294).
-    fn around(
+    pub(super) fn around(
         &self,
         chunk: &Chunk,
         world: &crate::world::World,
@@ -1857,6 +1857,25 @@ impl ChunkEncoder {
             }
         }
         around
+    }
+
+    /// The section, cell and state of each block of the column that may have a block entity.
+    pub(super) fn entity_candidates(&self, chunk: &Chunk) -> Vec<(u16, u16, u32)> {
+        chunk
+            .sections
+            .iter()
+            .enumerate()
+            .skip(self.sections.start)
+            .take(self.sections.len())
+            .flat_map(|(i, s)| {
+                let (_, entities) = self.section_wire(s);
+                let section = i as u16;
+                entities
+                    .iter()
+                    .map(|&(cell, state)| (section, cell, state))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// The chunk column with its light and block entities, as the body
@@ -2303,7 +2322,7 @@ impl ChunkEncoder {
         (wires, entity_infos)
     }
 
-    fn chunk_entity_info<E: std::hash::BuildHasher>(
+    pub(super) fn chunk_entity_info<E: std::hash::BuildHasher>(
         &self,
         chunk: &Chunk,
         block_entities: &HashMap<(i32, i32, i32), BlockEntity, E>,
@@ -2332,7 +2351,7 @@ impl ChunkEncoder {
         })
     }
 
-    fn order_chunk_entities(chunk: &Chunk, entity_infos: &mut Vec<BlockEntityInfo>) {
+    pub(super) fn order_chunk_entities(chunk: &Chunk, entity_infos: &mut Vec<BlockEntityInfo>) {
         // A loaded chunk's block entities enter its maps in the save's order
         // (ChunkAccess.pendingBlockEntities, then LevelChunk.blockEntities):
         // keys that share a bucket keep that order. Others follow in scan order.

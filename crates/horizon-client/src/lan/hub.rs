@@ -43,6 +43,7 @@ mod activity;
 /// GameEvent types (ClientboundGameEventPacket).
 pub mod advancements;
 mod block_changes;
+mod chunk_refs;
 pub mod chat;
 mod disguise;
 pub mod word_list;
@@ -1313,6 +1314,7 @@ impl Hub {
         config: HubConfig,
         loop_context: Arc<LoopContext>,
     ) -> Self {
+        lan.shared.chunk_refs.set_seed(config.seed);
         let chat_type = sync
             .id("minecraft:chat_type", "minecraft:chat")
             .unwrap_or(0);
@@ -4601,17 +4603,35 @@ impl Hub {
         let mut far_bodies = crate::fast_hash::FxHashMap::default();
         let mut protected = terrain::Bodies::default();
         let protos = |x, z| streaming.and_then(|s| s.proto_sections(x, z));
+        // Columns a client that keeps chunks is sent in full: their hashes are wanted.
+        let mut hashed = crate::fast_hash::FxHashSet::default();
         let batches: Vec<_> = batches
             .into_iter()
             .map(|(i, batch)| {
                 let rules = self.terrain_rules(self.guests[i].conn);
+                let holds = self.chunk_holds(i);
                 let (taken, mut bodies): (Vec<_>, Vec<_>) = batch
                     .near
                     .into_iter()
                     .filter_map(|(idx, chunk)| {
                         let at = (chunk.x, chunk.z);
                         match rules.as_ref() {
-                            None => Some((idx, Body::Level(columns.add(chunk)))),
+                            None => Some((
+                                idx,
+                                match holds
+                                    .as_deref()
+                                    .and_then(|holds| self.chunk_reference(chunk, world, &protos, holds))
+                                {
+                                    Some(body) => Body::Saved(body.into()),
+                                    None => {
+                                        let j = columns.add(chunk);
+                                        if holds.is_some() {
+                                            hashed.insert(j);
+                                        }
+                                        Body::Level(j)
+                                    }
+                                },
+                            )),
                             Some(rules) => match self.protected_ready(rules, world, &protos, at)? {
                                 super::terrain_view::Ready::Ordinary => {
                                     Some((idx, Body::Level(columns.add(chunk))))
@@ -4673,11 +4693,19 @@ impl Hub {
         self.encoder.warm(chunks);
         // A column one batch takes keeps its own buffer. One that several take is
         // copied into shared storage once, and each batch queues a reference to it.
-        let mut encoded: Vec<super::Body> = self
-            .encoder
-            .bodies_with(chunks, world, &|x, z| {
-                streaming.and_then(|s| s.proto_sections(x, z))
+        let bodies = self.encoder.bodies_with(chunks, world, &protos);
+        // Before the sections' bytes are dropped: the hash lists their block entity blocks.
+        let hashes: Vec<_> = bodies
+            .iter()
+            .enumerate()
+            .map(|(j, body)| {
+                hashed
+                    .contains(&j)
+                    .then(|| self.chunk_hash(chunks[j], world, &protos, body))
+                    .flatten()
             })
+            .collect();
+        let mut encoded: Vec<super::Body> = bodies
             .into_iter()
             .zip(&columns.uses)
             .zip(chunks)
@@ -4700,6 +4728,7 @@ impl Hub {
                 .chain(far.iter().map(|&i| g.far_queue[i]));
             let overlays = self.terrain_overlays(g.conn, world, keys);
             let protected = self.terrain_protected(g.conn, &g.dimension);
+            let batch = self.tag_chunks(i, batch, chunks, &hashes, world, &protos);
             self.guests.update(i, |g| {
                 let size = batch.len();
                 // The single-player window shares the sections it is sent (handoff.rs).
@@ -4707,7 +4736,8 @@ impl Hub {
                 if size > 0 {
                     g.batch_quota -= size as f32;
                     g.send(&C::ChunkBatchStart(horizon_protocol::packets::Empty));
-                    g.sender.send_many(batch.into_iter().map(|body| match body {
+                    g.sender.send_many(batch.into_iter().flat_map(|(tag, body)| {
+                    tag.map(super::Body::Owned).into_iter().chain([match body {
                         Body::Level(j) => {
                             if memory && !protected {
                                 super::handoff::offer(chunks[j]);
@@ -4724,7 +4754,7 @@ impl Hub {
                             }
                         }
                         Body::Saved(body) => super::Body::Shared(body),
-                    }));
+                    }])}));
                     g.send(&C::ChunkBatchFinished(play::ChunkBatchFinished {
                         size: size as i32,
                     }));
@@ -6594,6 +6624,9 @@ impl Hub {
                     // The echo and ordinary movement arrive on the same play stream.
                     self.guests
                         .update(i, |g| g.acknowledge_player_displacement(&p.data));
+                }
+                S::CustomPayload(p) if p.channel == horizon_protocol::chunk_ref::CHANNEL => {
+                    self.chunk_miss(i, &p.data);
                 }
                 S::CustomPayload(p)
                     if p.channel == horizon_protocol::passage_sync::CROSS_CHANNEL =>
