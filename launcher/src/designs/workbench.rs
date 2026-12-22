@@ -5,28 +5,16 @@ use super::*;
 
 pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launcher>) -> Div {
     let mark = l.horizon_mark(24.);
-    let mut side = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(236.))
-        .h_full()
-        .px(px(12.))
-        .pt(px(18.))
-        .pb(px(12.))
-        .bg(ui::color(0x0e1916))
-        .border_r_1()
-        .border_color(white(0.08))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .px(px(8.))
-                .pb(px(16.))
-                .child(mark)
-                .child(title(17., 1.3).child("Horizon")),
-        );
+    let mut side = side(236.).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(8.))
+            .pb(px(16.))
+            .child(mark)
+            .child(title(17., 1.3).child("Horizon")),
+    );
     for (page, name, icon, lit) in l.pages() {
         let el = row(SharedString::from(format!("side-{name}")), lit)
             .child(ui::icon(
@@ -41,6 +29,44 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
             .child(ui::text(14., MEDIUM, if lit { ink::FULL } else { ink::SOFT }).child(name));
         side = side.child(l.on_page(el, page, cx));
     }
+    let (head, rows) = instances(l, cx);
+    let tools = l.tools(true, -48., false, cx);
+    let side = side.child(head).child(rows).child(
+        div()
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(white(0.08))
+            .child(tools),
+    );
+    div().flex().child(side).child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(page),
+    )
+}
+
+/// The column at the window's left.
+pub(super) fn side(width: f32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(width))
+        .h_full()
+        .px(px(12.))
+        .pt(px(18.))
+        .pb(px(12.))
+        .bg(ui::color(0x0e1916))
+        .border_r_1()
+        .border_color(white(0.08))
+}
+
+/// The instances, under their heading with its +; the list takes what height is left.
+pub(super) fn instances(l: &mut Launcher, cx: &mut Context<Launcher>) -> (Div, Stateful<Div>) {
     let new = l.on_new_instance(
         div()
             .id("side-new")
@@ -51,24 +77,23 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
             .child(ui::icon("plus-sign", 15., white(ink::MUTED))),
         cx,
     );
-    side = side.child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .mt(px(22.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .pb(px(4.))
-            .child(ui::text(12.5, MEDIUM, ink::QUIET).child(tr("Instances")))
-            .child(new),
-    );
+    let head = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .mt(px(22.))
+        .pl(px(10.))
+        .pr(px(4.))
+        .pb(px(4.))
+        .child(ui::text(12.5, MEDIUM, ink::BODY).child(tr("Instances")))
+        .child(new);
     let chosen = l.selected_instance().map(|i| i.id.clone());
     let list: Vec<Instance> = (l.instances.list.iter())
         .filter(|i| matches!(i.kind, InstanceKind::Default | InstanceKind::Own))
         .cloned()
         .collect();
-    let on_home = l.shown_page() == Page::Play;
+    // The diary designs' rows are the chosen instance's on every page.
+    let on_home = design::diary() || l.shown_page() == Page::Play;
     let mut rows = div()
         .id("side-instances")
         .flex()
@@ -94,26 +119,10 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
             );
         rows = rows.child(l.on_instance(el, &i, cx));
     }
-    let tools = l.tools(true, -48., false, cx);
-    let side = side.child(rows).child(
-        div()
-            .pt(px(10.))
-            .border_t_1()
-            .border_color(white(0.08))
-            .child(tools),
-    );
-    div().flex().child(side).child(
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(page),
-    )
+    (head, rows)
 }
 
-fn row(id: SharedString, lit: bool) -> Stateful<Div> {
+pub(super) fn row(id: SharedString, lit: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -122,7 +131,11 @@ fn row(id: SharedString, lit: bool) -> Stateful<Div> {
         .gap(px(10.))
         .h(px(34.))
         .px(px(10.))
-        .rounded(px(5.))
+        .rounded(px(if design::current() == Design::Skyline {
+            12.
+        } else {
+            5.
+        }))
         .when(lit, |d| d.bg(accent().opacity(0.16)))
         .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
 }

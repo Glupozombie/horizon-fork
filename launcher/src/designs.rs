@@ -17,13 +17,18 @@ use std::sync::Arc;
 
 mod atlas;
 mod departures;
+mod diary;
 mod dock;
 mod gazette;
 mod hotbar;
 mod journal;
+mod logbook;
+mod nightfall;
 mod poster;
 mod prompt;
+mod scrapbook;
 mod shelf;
+mod skyline;
 mod workbench;
 
 const LIGHT: FontWeight = FontWeight::NORMAL;
@@ -118,6 +123,23 @@ fn rule(a: f32) -> Div {
     div().flex_none().w_full().h(px(1.)).bg(white(a))
 }
 
+/// The panel an open tab's list is in.
+fn tab_plate(body: Option<AnyElement>) -> Div {
+    crate::glass::plate(design::r(radius::PANEL))
+        .flex()
+        .flex_col()
+        .p(px(16.))
+        .min_h(px(320.))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .children(body),
+        )
+}
+
 fn facts(w: &World) -> String {
     format!(
         "{} · {}",
@@ -165,7 +187,12 @@ impl Launcher {
                 .filter(|(tab, _)| *tab != HomeTab::Overview)
                 .collect(),
             notices,
-            play: self.play_group(tag, ready, cx),
+            // The diary designs have it beside every page, drawn by their frame.
+            play: if design::diary() {
+                div()
+            } else {
+                self.play_group(tag, ready, cx)
+            },
         };
         let notices = std::mem::take(&mut home.notices);
         let body = if self.home_panel_open {
@@ -182,6 +209,10 @@ impl Launcher {
                 Design::Departures => departures::home(self, home, cx),
                 Design::Journal => journal::home(self, home, cx),
                 Design::Atlas => atlas::home(self, home, cx),
+                Design::Scrapbook => scrapbook::home(self, home, cx),
+                Design::Nightfall => nightfall::home(self, home, cx),
+                Design::Logbook => logbook::home(self, home, cx),
+                Design::Skyline => skyline::home(self, home, cx),
             }
         };
         div()
@@ -220,6 +251,10 @@ impl Launcher {
             Design::Departures => departures::frame(self, page, cx),
             Design::Journal => journal::frame(self, page, cx),
             Design::Atlas => atlas::frame(self, page, home, window, cx),
+            Design::Scrapbook => scrapbook::frame(self, page, cx),
+            Design::Nightfall => nightfall::frame(self, page, cx),
+            Design::Logbook => logbook::frame(self, page, cx),
+            Design::Skyline => skyline::frame(self, page, cx),
         };
         framed.relative().size_full()
     }
@@ -234,6 +269,12 @@ impl Launcher {
     }
 
     /// Whether the window is too narrow for a design's whole layout.
+    /// A small window has no room for Browse's details beside a diary design's column: a press
+    /// on a project opens its page there.
+    pub(crate) fn mods_alone(&self) -> bool {
+        design::diary() && self.narrow()
+    }
+
     fn narrow(&self) -> bool {
         self.window_width < 1180.
     }
@@ -446,6 +487,14 @@ impl Launcher {
     /// An instance's open tab: the way back, the tabs, then what is in it.
     fn design_section(&mut self, home: Home, cx: &mut Context<Self>) -> Div {
         let open = self.home_tab;
+        if design::diary() {
+            let body = self.home_tab_body(open, cx);
+            return div()
+                .px(px(28.))
+                .pt(px(8.))
+                .pb(px(28.))
+                .child(tab_plate(body));
+        }
         let icon = home
             .instance
             .as_ref()
@@ -513,21 +562,7 @@ impl Launcher {
                     .child(home.play),
             )
             .child(tabs)
-            .child(
-                crate::glass::plate(design::r(radius::PANEL))
-                    .flex()
-                    .flex_col()
-                    .p(px(16.))
-                    .min_h(px(320.))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .children(body),
-                    ),
-            )
+            .child(tab_plate(body))
     }
 
     /// A key pressed with nothing focused: the terminal's lines each have one.

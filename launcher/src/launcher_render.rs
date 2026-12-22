@@ -16,8 +16,8 @@ impl Render for Launcher {
         if std::mem::take(&mut self.restyle) {
             self.theme = self.settings_theme(window);
         }
-        // The Shelf takes its colour from the instance on it.
-        if design::current() == design::Design::Shelf {
+        // The Shelf and those after it take their colour from the instance.
+        if design::tinted() {
             let colour = self.selected_instance().map(designs::colour_of);
             if design::set_tint(colour) {
                 self.theme = self.settings_theme(window);
@@ -216,7 +216,12 @@ impl Render for Launcher {
                             .w_full()
                             .min_w_0()
                             .when(!(designed && shown == Page::Play), |d| {
-                                d.px(px(theme::PAGE_GUTTER)).pb(px(48.))
+                                d.px(px(if design::diary() {
+                                    28.
+                                } else {
+                                    theme::PAGE_GUTTER
+                                }))
+                                .pb(px(48.))
                             })
                             // The glass look's page heads hold their
                             // own 40 px above the title.

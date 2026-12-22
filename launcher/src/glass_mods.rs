@@ -18,8 +18,10 @@ use super::*;
 use crate::glass_ui::{self as ui, white};
 use horizon_theme::glass::{ink, radius};
 
-/// The project card's width (`lg:grid-cols-[minmax(0,1fr)_360px]`).
+/// The project card's width (`lg:grid-cols-[minmax(0,1fr)_360px]`), and beside a diary design's
+/// column.
 const DETAIL: f32 = 360.;
+const DETAIL_BESIDE: f32 = 288.;
 
 impl Launcher {
     /// The search's placeholder: the registry's count when it is listed whole.
@@ -90,7 +92,10 @@ impl Launcher {
         .flex_none();
         // One layout at every width: the details stay beside the list.
         let wide = true;
-        let header = if wide {
+        // The diary designs have the kinds with the tabs they belong to, and the instance beside.
+        let header = if crate::design::diary() {
+            div()
+        } else if wide {
             div()
                 .flex()
                 .flex_row()
@@ -187,10 +192,20 @@ impl Launcher {
             .child(toolbar)
             .child(self.glass_mods_list(cx));
         // The card stays in view as the list scrolls (`lg:sticky lg:top-0`, `sticky.rs`).
-        let detail = self.glass_mod_detail(&instance, cx).map(|d| {
+        let detail = (!self.mods_alone())
+            .then(|| self.glass_mod_detail(&instance, cx))
+            .flatten();
+        let detail = detail.map(|d| {
             let down = self.mods_sticky.offset(&self.content_scroll.handle);
             d.flex_none()
-                .when(wide, |d| d.w(px(DETAIL)).top(px(down)))
+                .when(wide, |d| {
+                    let width = if crate::design::diary() {
+                        DETAIL_BESIDE
+                    } else {
+                        DETAIL
+                    };
+                    d.w(px(width)).top(px(down))
+                })
                 .when(!wide, |d| d.w_full())
                 .child(self.mods_sticky.panel())
         });
@@ -408,7 +423,10 @@ impl Launcher {
                 .child(line);
             return self.glass_mods_pagination(div().flex().flex_col().child(line), cx);
         }
-        let picked = self.mods.picked_project().map(|p| p.id);
+        let alone = self.mods_alone();
+        let picked = (self.mods.picked_project())
+            .filter(|_| !alone)
+            .map(|p| p.id);
         // Registry pages add up behind More: only the rows near the view are built (`cull`).
         let (rows, scroll) = (
             self.mods.results_list.clone(),
@@ -502,7 +520,7 @@ impl Launcher {
                     ));
                 }
             }
-            let id = p.id.clone();
+            let project = p.clone();
             ui::row(
                 SharedString::from(format!("mods-row-{}", p.id)),
                 picked.as_deref() == Some(p.id.as_str()),
@@ -552,8 +570,11 @@ impl Launcher {
             .child(right.flex_none())
             .child(action)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.mods.picked = Some(id.clone());
+                this.mods.picked = Some(project.id.clone());
                 this.mods.confirm_remove = None;
+                if alone {
+                    this.mods_open(project.clone());
+                }
                 cx.notify();
             }))
         };

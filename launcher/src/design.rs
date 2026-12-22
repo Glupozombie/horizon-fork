@@ -37,9 +37,17 @@ pub enum Design {
     Journal,
     /// A survey map with a pin for each world.
     Atlas,
+    /// The Journal's days in the Shelf's light room, as prints on cards.
+    Scrapbook,
+    /// The Journal's days in glass over the Dock's sunset.
+    Nightfall,
+    /// The Journal's days in the Workbench's ruled lines.
+    Logbook,
+    /// The Journal, the Shelf, the Dock and the Workbench in one: the days along a line.
+    Skyline,
 }
 
-const ALL: [(Design, &str); 11] = [
+const ALL: [(Design, &str); 15] = [
     (Design::Overhaul, "overhaul"),
     (Design::Dock, "dock"),
     (Design::Workbench, "workbench"),
@@ -51,6 +59,10 @@ const ALL: [(Design, &str); 11] = [
     (Design::Departures, "departures"),
     (Design::Journal, "journal"),
     (Design::Atlas, "atlas"),
+    (Design::Scrapbook, "scrapbook"),
+    (Design::Nightfall, "nightfall"),
+    (Design::Logbook, "logbook"),
+    (Design::Skyline, "skyline"),
 ];
 
 /// A design's colours, corners and typefaces.
@@ -215,7 +227,7 @@ const ATLAS: Skin = Skin {
 
 thread_local! {
     static CURRENT: Cell<Design> = Cell::new(from_env());
-    /// The Shelf's accent: the chosen instance's colour.
+    /// The chosen instance's colour, for the designs that take theirs from it (`tinted`).
     static TINT: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
@@ -240,19 +252,37 @@ pub fn next() {
     CURRENT.set(ALL[(now + 1) % ALL.len()].0);
 }
 
-/// The Shelf's colour; whether it changed.
+/// Whether the design has the diary's column beside every page (`designs/diary.rs`) and so no bar
+/// of pages: Browse and Servers leave out what the column says.
+pub fn diary() -> bool {
+    matches!(
+        current(),
+        Design::Journal | Design::Scrapbook | Design::Nightfall | Design::Logbook | Design::Skyline
+    )
+}
+
+/// Whether the design takes a colour from the chosen instance.
+pub fn tinted() -> bool {
+    matches!(
+        current(),
+        Design::Shelf | Design::Scrapbook | Design::Skyline
+    )
+}
+
+/// The chosen instance's colour; whether it changed.
 pub fn set_tint(colour: Option<u32>) -> bool {
     TINT.replace(colour) != colour
 }
 
-/// The design's tokens; none for the overhaul and the Dock, which keep the player's theme.
+/// The design's tokens; none for the overhaul and those over the sunset, which keep the player's
+/// theme.
 pub fn skin() -> Option<Skin> {
     Some(match current() {
-        Design::Overhaul | Design::Dock => return None,
-        Design::Workbench => WORKBENCH,
+        Design::Overhaul | Design::Dock | Design::Nightfall | Design::Skyline => return None,
+        Design::Workbench | Design::Logbook => WORKBENCH,
         Design::Gazette => GAZETTE,
         Design::Prompt => PROMPT,
-        Design::Shelf => {
+        Design::Shelf | Design::Scrapbook => {
             let Some(tint) = TINT.get() else {
                 return Some(SHELF);
             };
@@ -327,17 +357,33 @@ pub fn play_shape() -> PlayShape {
         },
         Design::Departures => sized(178., 52., 17.),
         Design::Journal => PlayShape {
-            radius: 30.,
-            ..sized(212., 60., 19.)
+            radius: 27.,
+            ..sized(168., 54., 18.)
         },
         Design::Atlas => sized(214., 50., 17.),
+        Design::Scrapbook => PlayShape {
+            radius: 26.,
+            ..sized(150., 52., 18.)
+        },
+        Design::Nightfall => PlayShape {
+            radius: 18.,
+            ..sized(176., 56., 18.)
+        },
+        Design::Logbook => sized(160., 40., 15.),
+        Design::Skyline => PlayShape {
+            radius: 18.,
+            ..sized(160., 52., 18.)
+        },
     }
 }
 
 /// `theme` in the design's colours; as it is when the design keeps the player's.
 pub fn dress(theme: Theme) -> Theme {
     let Some(s) = skin() else {
-        return theme;
+        return match TINT.get().filter(|_| current() == Design::Skyline) {
+            Some(tint) => accented(theme, tint),
+            None => theme,
+        };
     };
     let ink = |a: f32| -> Hsla { crate::glass_ui::color(s.ink).opacity(a) };
     let c = crate::glass_ui::color;
@@ -367,6 +413,20 @@ pub fn dress(theme: Theme) -> Theme {
     (t.on_accent, t.on_face) = (c(t.look.on_accent), c(t.look.on_accent));
     (t.night.page, t.night.side, t.night.card) = (s.page, s.page, s.plate);
     (t.night.ink, t.night.accent, t.night.accent_hi) = (s.ink, s.accent, s.accent_text);
+    t
+}
+
+/// The player's theme, with `accent` for its accent.
+fn accented(mut t: Theme, accent: u32) -> Theme {
+    let c = crate::glass_ui::color;
+    t.look = Glass {
+        base: t.look.base,
+        plate: t.look.plate,
+        plate_alpha: t.look.plate_alpha,
+        ..Glass::new(accent, t.look.tint, t.look.blur)
+    };
+    (t.accent, t.face) = (c(t.look.accent_soft), c(accent));
+    (t.on_accent, t.on_face) = (c(t.look.on_accent), c(t.look.on_accent));
     t
 }
 

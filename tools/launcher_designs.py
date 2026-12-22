@@ -30,6 +30,7 @@ from PIL import Image
 DESIGNS = [
     "overhaul", "dock", "workbench", "gazette", "prompt", "shelf",
     "hotbar", "poster", "departures", "journal", "atlas",
+    "scrapbook", "nightfall", "logbook", "skyline",
 ]
 TAG = "nightly-2026-12-20-c666da0"
 NOW = time.time()
