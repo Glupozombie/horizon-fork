@@ -64,8 +64,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                     .bg(accent().opacity(0.12))
                     .child(ui::icon(row.icon, 16., accent_text())),
             )
-            .child(ui::text(14.5, SEMI, 1.).flex_1().truncate().child(row.name))
-            .child(diary::row_end(l, &row, cx));
+            .child(ui::text(14.5, SEMI, 1.).flex_1().truncate().child(row.name));
         list = list.child(diary::on_row(l, el, &row, cx));
     }
     let foot = diary::foot(l, cx);

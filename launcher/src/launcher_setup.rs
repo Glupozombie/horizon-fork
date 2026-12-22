@@ -554,35 +554,19 @@ impl Launcher {
         self.account_menu = false;
     }
 
-    /// Opens Settings straight on the Updates section (in both Glass and Blocky), clearing any
-    /// active Settings search so Updates is always visible and scrolling after layout completes.
-    pub(crate) fn open_settings_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the glass Settings on one of its pages, with its search cleared.
+    pub(crate) fn open_settings(&mut self, section: usize) {
         self.settings_query.set(String::new());
+        self.settings_open(section);
         self.go(Page::Settings);
+    }
+
+    /// Opens Settings straight on Updates: its page in Glass; in Blocky, scrolled to once layout
+    /// completes.
+    pub(crate) fn open_settings_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(glass_settings::UPDATES_SECTION);
         if self.theme.glass {
-            self.settings_pane
-                .scroll_to_top_of_item(glass_settings::UPDATES_SECTION);
             cx.notify();
-            // Next-frame callbacks run before that frame paints: two frames ensures Settings has
-            // laid out its sections before scrolling, then a third refreshes the active nav tab.
-            cx.on_next_frame(window, |_, window, cx| {
-                cx.on_next_frame(window, |this, window, cx| {
-                    if this.theme.glass && this.page == Page::Settings {
-                        this.settings_pane
-                            .scroll_to_top_of_item(glass_settings::UPDATES_SECTION);
-                        cx.notify();
-                        cx.on_next_frame(window, |this, _, cx| {
-                            if this.theme.glass
-                                && this.page == Page::Settings
-                                && this.settings_section(glass_settings::SECTION_COUNT)
-                                    != this.settings_marked
-                            {
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-            });
         } else {
             self.blocks_updates_top.set(None);
             cx.notify();

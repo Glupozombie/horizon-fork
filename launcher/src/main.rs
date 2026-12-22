@@ -283,7 +283,7 @@ struct Launcher {
     sheet_scroll: Scrollbar,
     /// The top bar's page tabs, including their horizontal overflow controls.
     nav_strip: nav_strip::NavStrip,
-    /// The glass Settings page's own scroll: its sections beside their list.
+    /// The glass Settings page's own scroll: the open section beside their list.
     settings_pane: gpui::ScrollHandle,
     /// The glass Settings page's search, its focus and whether it has it.
     settings_query: line_edit::LineEdit,
@@ -294,7 +294,7 @@ struct Launcher {
     /// Explicit open/closed choice per Minecraft version on the Versions page (#23669).
     /// Absent entries use the default (current open, earlier closed unless an error is shown).
     versions_open: HashMap<String, bool>,
-    /// The section the glass Settings list marked when last drawn (`glass_settings`).
+    /// The page the glass Settings is on (`glass_settings`).
     settings_marked: usize,
     /// Window-space top of the Blocky Settings "Updates" heading, for scrolling straight to it.
     blocks_updates_top: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,

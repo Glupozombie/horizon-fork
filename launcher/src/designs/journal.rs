@@ -45,8 +45,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                     .flex_1()
                     .truncate()
                     .child(row.name),
-            )
-            .child(diary::row_end(l, &row, cx));
+            );
         list = list.child(diary::on_row(l, el, &row, cx));
     }
     let foot = diary::foot(l, cx);

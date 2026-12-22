@@ -351,23 +351,26 @@ impl Launcher {
                 }),
             ),
         ));
-        menu = menu.child(
-            ui::text(12., FontWeight::NORMAL, ink::FAINT)
-                .px(px(10.))
-                .pt(px(8.))
-                .pb(px(4.))
-                .child(trf(
-                    "Press {keys} to find any instance or command",
-                    &[(
-                        "keys",
-                        if cfg!(target_os = "macos") {
-                            "⌘K"
-                        } else {
-                            "Ctrl K"
-                        },
-                    )],
-                )),
-        );
+        // The diary designs have no search.
+        if !crate::design::diary() {
+            menu = menu.child(
+                ui::text(12., FontWeight::NORMAL, ink::FAINT)
+                    .px(px(10.))
+                    .pt(px(8.))
+                    .pb(px(4.))
+                    .child(trf(
+                        "Press {keys} to find any instance or command",
+                        &[(
+                            "keys",
+                            if cfg!(target_os = "macos") {
+                                "⌘K"
+                            } else {
+                                "Ctrl K"
+                            },
+                        )],
+                    )),
+            );
+        }
         let at = div().absolute();
         let at = if top < 0. {
             at.bottom(px(-top))

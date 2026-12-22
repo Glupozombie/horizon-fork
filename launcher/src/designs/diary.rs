@@ -2,7 +2,7 @@
 //! bar of pages: one column stays beside everything, with the instance, Play and a row for each
 //! thing the instance holds. Browse is the other half of those rows: Mods shows what is installed
 //! and, a press away, what can be found; an empty one opens on what can be found. Hosting a
-//! server is with the servers, data packs with the worlds, and the wardrobe with the player.
+//! server is with the servers, data packs with the worlds, and the wardrobe with the accounts.
 use super::*;
 use chrono::NaiveDate;
 use horizon_launcher::browser::Kind as Find;
@@ -21,10 +21,8 @@ pub(super) enum To {
 pub(super) struct Row {
     pub name: &'static str,
     pub icon: &'static str,
-    pub count: Option<usize>,
     pub lit: bool,
     to: To,
-    find: Option<Find>,
 }
 
 /// What can be found for a tab.
@@ -71,10 +69,8 @@ pub(super) fn rows(l: &mut Launcher, cx: &mut Context<Launcher>) -> Vec<Row> {
     let mut rows = vec![Row {
         name: tr("Resume"),
         icon: "clock",
-        count: None,
         lit: diary,
         to: To::Tab(HomeTab::Overview),
-        find: None,
     }];
     for (tab, count) in l.home_tab_list(cx) {
         if tab == HomeTab::Overview {
@@ -84,10 +80,8 @@ pub(super) fn rows(l: &mut Launcher, cx: &mut Context<Launcher>) -> Vec<Row> {
         rows.push(Row {
             name,
             icon,
-            count: count.filter(|n| *n > 0),
             lit: open == Some(tab),
             to: opens(tab, count),
-            find: found_for(tab),
         });
     }
     rows
@@ -97,8 +91,6 @@ fn on(l: &Launcher, el: Stateful<Div>, to: To, cx: &mut Context<Launcher>) -> St
     keyboard(
         el.cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                // The + of a row is on the row.
-                cx.stop_propagation();
                 this.content_scroll = Scrollbar::default();
                 match to {
                     To::Tab(tab) => {
@@ -127,37 +119,6 @@ pub(super) fn on_row(
     cx: &mut Context<Launcher>,
 ) -> Stateful<Div> {
     on(l, el, row.to, cx)
-}
-
-/// A row's end: its count, then a + straight into Browse for what can be found there.
-pub(super) fn row_end(l: &Launcher, row: &Row, cx: &mut Context<Launcher>) -> Div {
-    let plus = row.find.map(|kind| {
-        on(
-            l,
-            div()
-                .id(SharedString::from(format!("find-{}", row.name)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(24.))
-                .rounded(px(design::r(8.)))
-                .hover(|s| s.bg(white(0.14)))
-                .tooltip(ui::tip(tr("Browse")))
-                .child(ui::icon("plus-sign", 14., white(ink::BODY))),
-            To::Find(kind),
-            cx,
-        )
-    });
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .children(
-            row.count
-                .map(|n| ui::tabular(ui::text(13.5, LIGHT, ink::BODY)).child(n.to_string())),
-        )
-        .child(div().flex().w(px(24.)).children(plus))
 }
 
 /// The open section's name, and the ways to look at it: what is there, what can be found.
@@ -295,23 +256,20 @@ pub(super) fn played(l: &Launcher) -> String {
         .unwrap_or_default()
 }
 
-/// Search, Settings, the wardrobe and the player, at the column's foot.
+/// The column's foot: the player at its left end, Settings at its right.
 pub(super) fn foot(l: &mut Launcher, cx: &mut Context<Launcher>) -> Div {
-    let wardrobe = l.wardrobe_shown().then(|| {
-        let worn = matches!(l.shown_page(), Page::Wardrobe | Page::Shop);
-        let round = design::r(radius::ROW);
-        let el = ui::icon_button("rail-wardrobe", "user", 40., 19., round, worn, &l.theme)
-            .tooltip(ui::tip(tr("Wardrobe")));
-        l.on_page(el, Page::Wardrobe, cx)
-    });
-    let tools = l.tools(true, -48., false, cx);
+    let account = l.topbar_account(true, -48., false, cx);
+    let sign_in = l.topbar_sign_in(true, cx);
+    let settings = l.topbar_settings(cx);
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(4.))
-        .children(wardrobe)
-        .child(tools)
+        .child(account)
+        .children(sign_in)
+        .child(div().flex_1())
+        .child(settings)
 }
 
 /// A world the player left off in, or a server they were in.

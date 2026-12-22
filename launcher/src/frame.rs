@@ -500,12 +500,22 @@ impl Launcher {
         menu = menu.child(div().mt(px(4.)).child(
             ui::menu_row("account-manage", "user", tr("Manage accounts"), false, &t).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.account_menu = false;
-                    this.go(Page::Settings);
+                    this.open_settings(glass_settings::ACCOUNTS_SECTION);
                     cx.notify();
                 }),
             ),
         ));
+        // The diary designs have no other way there.
+        if crate::design::diary() && self.wardrobe_shown() {
+            menu = menu.child(
+                ui::menu_row("account-wardrobe", "sparkles", tr("Wardrobe"), false, &t).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.go(Page::Wardrobe);
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
         // Sponsoring lives here, not in the bar: it is rarely used and the widest quiet item.
         if !self.links.sponsor.is_empty() {
             let url = self.links.sponsor.clone();

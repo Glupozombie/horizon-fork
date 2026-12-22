@@ -34,14 +34,7 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
                     .max_w_full()
                     .truncate()
                     .child(label),
-            )
-            .children(row.count.map(|n| {
-                div()
-                    .absolute()
-                    .top(px(6.))
-                    .right(px(10.))
-                    .child(ui::tabular(ui::text(11., SEMI, ink::BODY)).child(n.to_string()))
-            }));
+            );
         keys = keys.child(diary::on_row(l, el, &row, cx));
     }
     let foot = diary::foot(l, cx);
@@ -69,11 +62,9 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
         .child(crate::glass::plate(24.).mt(px(28.)).child(keys))
         .child(div().flex_1())
         .child(
-            div().flex().child(
-                crate::glass::plate(20.)
-                    .p(px(6.))
-                    .child(div().relative().child(foot)),
-            ),
+            crate::glass::plate(20.)
+                .p(px(6.))
+                .child(div().relative().child(foot)),
         );
     let head = diary::head(l, cx);
     diary::beside(rail, head, page)

@@ -304,7 +304,9 @@ impl Render for Launcher {
                     cx.stop_propagation();
                     cx.notify();
                 }
-                if this.theme.glass && command && !k.modifiers.shift && k.key == "k" {
+                // The diary designs have no search.
+                let search = this.theme.glass && !design::diary();
+                if search && command && !k.modifiers.shift && k.key == "k" {
                     this.palette_toggle(window, cx);
                     cx.stop_propagation();
                     cx.notify();
