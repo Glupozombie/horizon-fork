@@ -107,12 +107,12 @@ fn vanished_whispers_display_on_both_ends_without_a_sender_profile() {
     assert!(hub.set_node_hidden(2, Some(node)));
     drain(&[&recipient, &sender, &bystander]);
     hub.whisper(
-            1,
-            &[0],
-            Some(message.clone()),
-            &horizon_client_core::text::Text::literal(message.content.clone()),
-            false,
-        );
+        1,
+        &[0],
+        Some(message.clone()),
+        &horizon_client_core::text::Text::literal(message.content.clone()),
+        false,
+    );
     for (rx, outgoing) in [(&sender, true), (&recipient, false)] {
         let packets = sent(rx);
         let [C::DisguisedChat(line)] = packets.as_slice() else {
@@ -127,12 +127,12 @@ fn vanished_whispers_display_on_both_ends_without_a_sender_profile() {
     assert!(sent(&bystander).is_empty());
     assert!(hub.set_node_hidden(2, None));
     hub.whisper(
-            1,
-            &[0],
-            Some(message.clone()),
-            &horizon_client_core::text::Text::literal(message.content.clone()),
-            false,
-        );
+        1,
+        &[0],
+        Some(message.clone()),
+        &horizon_client_core::text::Text::literal(message.content.clone()),
+        false,
+    );
     for rx in [&sender, &recipient] {
         assert!(matches!(sent(rx).as_slice(), [C::PlayerChat(line)]
             if line.sender == 2 && line.content == message.content && line.global_index == 0));
