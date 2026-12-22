@@ -3460,6 +3460,17 @@ mod tests {
     use horizon_protocol::buf::{Codec, Reader, Writer};
     use horizon_protocol::item::{Component, component};
 
+    fn round_trip_slot(sent: Option<Stack>) -> Stack {
+        let mut writer = Writer::new();
+        horizon_protocol::item::Slot::write(&sent, &mut writer);
+        let mut reader = Reader::new(&writer.data);
+        let received = horizon_protocol::item::Slot::read(&mut reader)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reader.remaining(), 0);
+        received
+    }
+
     /// A player head's `minecraft:profile` reaches the client: by name, by name and id with a
     /// textures property, and a head with no properties takes the skin of the player who is on.
     #[test]
@@ -3720,12 +3731,8 @@ mod tests {
             stack
                 .added
                 .push((component::CAN_BREAK, Component::Raw(bytes)));
-            let mut w = Writer::new();
-            horizon_protocol::item::Slot::write(&Some(stack), &mut w);
-            let mut r = Reader::new(&w.data);
-            let decoded = horizon_protocol::item::Slot::read(&mut r).unwrap().unwrap();
+            let decoded = round_trip_slot(Some(stack));
             assert!(decoded.component(component::CAN_BREAK).is_some());
-            assert_eq!(r.remaining(), 0);
         }
         for input in [
             r#"{blocks:"minecraft:chest",unknown:1}"#,
@@ -3887,12 +3894,7 @@ mod tests {
             },
             &Some(item),
         );
-        let mut writer = Writer::new();
-        horizon_protocol::item::Slot::write(&sent, &mut writer);
-        let mut reader = Reader::new(&writer.data);
-        let mut received = horizon_protocol::item::Slot::read(&mut reader)
-            .unwrap()
-            .unwrap();
+        let mut received = round_trip_slot(sent);
         received.removed.sort_unstable();
         assert_eq!(received.removed, [4, 10, 300]);
         assert!(received.added.is_empty());
@@ -3912,12 +3914,7 @@ mod tests {
             .other
             .push(("minecraft:lore".into(), Tag::List(lines.clone())));
         let sent = stack_to_network(|_| 7, |_, _| None, &Some(item));
-        let mut writer = Writer::new();
-        horizon_protocol::item::Slot::write(&sent, &mut writer);
-        let mut reader = Reader::new(&writer.data);
-        let received = horizon_protocol::item::Slot::read(&mut reader)
-            .unwrap()
-            .unwrap();
+        let received = round_trip_slot(sent);
         assert_eq!(
             received.component(component::LORE),
             Some(&Component::Lore(lines))
@@ -3930,12 +3927,7 @@ mod tests {
         item.data_mut()
             .set_other("minecraft:glider", Some(Tag::Compound(Default::default())));
         let sent = stack_to_network(|_| 7, |_, _| None, &Some(item));
-        let mut writer = Writer::new();
-        horizon_protocol::item::Slot::write(&sent, &mut writer);
-        let mut reader = Reader::new(&writer.data);
-        let received = horizon_protocol::item::Slot::read(&mut reader)
-            .unwrap()
-            .unwrap();
+        let received = round_trip_slot(sent);
         // A unit component: the client reads its presence (`glider_and_slot`).
         assert!(received.component(component::GLIDER).is_some());
     }
@@ -3946,12 +3938,7 @@ mod tests {
         item.data_mut()
             .set_other("minecraft:rarity", Some(Tag::String("epic".into())));
         let sent = stack_to_network(|_| 7, |_, _| None, &Some(item));
-        let mut writer = Writer::new();
-        horizon_protocol::item::Slot::write(&sent, &mut writer);
-        let mut reader = Reader::new(&writer.data);
-        let received = horizon_protocol::item::Slot::read(&mut reader)
-            .unwrap()
-            .unwrap();
+        let received = round_trip_slot(sent);
         assert_eq!(
             received.component(component::RARITY),
             Some(&Component::Int(3))
@@ -3968,13 +3955,7 @@ mod tests {
         let mut item = ItemStack::new("minecraft:stick", 1);
         item.data_mut().custom_name = Some(name.clone());
         let sent = stack_to_network(|_| 7, |_, _| None, &Some(item));
-        let mut writer = Writer::new();
-        horizon_protocol::item::Slot::write(&sent, &mut writer);
-        let mut reader = Reader::new(&writer.data);
-        let received = horizon_protocol::item::Slot::read(&mut reader)
-            .unwrap()
-            .unwrap();
-        assert_eq!(reader.remaining(), 0);
+        let received = round_trip_slot(sent);
         assert_eq!(
             received.component(component::CUSTOM_NAME),
             Some(&Component::Text(name))
@@ -4393,13 +4374,7 @@ mod tests {
         let id = |name: &str| if name.ends_with(":diamond") { 22 } else { 7 };
 
         let sent = stack_to_network(id, |_, _| None, &Some(boxed));
-        let mut writer = Writer::new();
-        horizon_protocol::item::Slot::write(&sent, &mut writer);
-        let mut reader = Reader::new(&writer.data);
-        let received = horizon_protocol::item::Slot::read(&mut reader)
-            .unwrap()
-            .unwrap();
-        assert_eq!(reader.remaining(), 0);
+        let received = round_trip_slot(sent);
 
         let Some(Component::Raw(bytes)) = received.component(component::CONTAINER) else {
             panic!("the stack carried no container component");
