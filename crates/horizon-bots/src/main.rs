@@ -2328,6 +2328,9 @@ fn main() {
             "far": (o.far > 0).then(|| b.far.report()),
         })).collect::<Vec<_>>(),
     });
+    bots.iter()
+        .filter_map(|b| b.chunk_cache.as_ref())
+        .for_each(chunks::Cache::flush);
     if let Some(survival) = survival {
         summary["survival"] = survival;
     }

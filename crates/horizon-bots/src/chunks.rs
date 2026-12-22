@@ -1,7 +1,7 @@
 //! `--chunk-cache DIR`: a Horizon client that keeps the chunks it was sent
 //! (`horizon_protocol::chunk_ref`), so that a later run of the bots is sent references for them.
 
-use std::{fs, io, ops::Range, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, io, ops::Range, path::PathBuf, sync::Mutex};
 
 use horizon_protocol::{
     chunk_ref::{self, Message},
@@ -11,6 +11,9 @@ use horizon_protocol::{
 pub struct Cache {
     dir: PathBuf,
     tag: Mutex<Option<(chunk_ref::Chunk, Range<usize>)>>,
+    /// Chunks kept this run, written at its end so that writing them does not slow its reading
+    /// (the client writes on a thread of its own).
+    kept: Mutex<HashMap<u64, Vec<u8>>>,
 }
 
 /// What a `horizon:chunk_cache` play message asks of the bot.
@@ -28,7 +31,17 @@ impl Cache {
         Ok(Self {
             dir,
             tag: Mutex::default(),
+            kept: Mutex::default(),
         })
+    }
+
+    /// Writes what was kept this run.
+    pub fn flush(&self) {
+        for (hash, file) in super::lock(&self.kept).drain() {
+            if let Err(e) = fs::write(self.path(hash), file) {
+                eprintln!("--chunk-cache: {e}");
+            }
+        }
     }
 
     fn path(&self, hash: u64) -> PathBuf {
@@ -61,8 +74,10 @@ impl Cache {
                 *super::lock(&self.tag) = Some((chunk, tags));
                 Play::Nothing
             }
-            Ok(Message::Reference(chunk, tags)) => fs::read(self.path(chunk.hash))
-                .ok()
+            Ok(Message::Reference(chunk, tags)) => super::lock(&self.kept)
+                .get(&chunk.hash)
+                .cloned()
+                .or_else(|| fs::read(self.path(chunk.hash)).ok())
                 .and_then(|file| {
                     let (at, stripped) = file.split_first_chunk::<4>()?;
                     chunk_ref::splice(stripped, u32::from_le_bytes(*at) as usize, &tags)
@@ -94,8 +109,6 @@ impl Cache {
             &payload[tags.end..],
         ]
         .concat();
-        if let Err(e) = fs::write(self.path(chunk.hash), file) {
-            eprintln!("--chunk-cache: {e}");
-        }
+        super::lock(&self.kept).insert(chunk.hash, file);
     }
 }
