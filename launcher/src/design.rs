@@ -39,6 +39,8 @@ pub enum Design {
     Atlas,
     /// The Journal's days in the Shelf's light room, as prints on cards.
     Scrapbook,
+    /// The Scrapbook at night: its column plain, with Play at the top.
+    ScrapbookDark,
     /// The Journal's days in glass over the Dock's sunset.
     Nightfall,
     /// The Journal's days in the Workbench's ruled lines.
@@ -47,7 +49,7 @@ pub enum Design {
     Skyline,
 }
 
-const ALL: [(Design, &str); 15] = [
+const ALL: [(Design, &str); 16] = [
     (Design::Overhaul, "overhaul"),
     (Design::Dock, "dock"),
     (Design::Workbench, "workbench"),
@@ -60,6 +62,7 @@ const ALL: [(Design, &str); 15] = [
     (Design::Journal, "journal"),
     (Design::Atlas, "atlas"),
     (Design::Scrapbook, "scrapbook"),
+    (Design::ScrapbookDark, "scrapbook-dark"),
     (Design::Nightfall, "nightfall"),
     (Design::Logbook, "logbook"),
     (Design::Skyline, "skyline"),
@@ -143,6 +146,19 @@ const PROMPT: Skin = Skin {
     corner: 0.,
     font: MONO,
     display: MONO,
+};
+const NIGHT: Skin = Skin {
+    dark: true,
+    page: 0x101116,
+    plate: 0x1c1d24,
+    float: 0x282a33,
+    edge: None,
+    ink: 0xf1f2f6,
+    accent: 0x6b46ff,
+    accent_text: 0xb3a2ff,
+    corner: 22.,
+    font: GEIST,
+    display: BRICOLAGE,
 };
 const SHELF: Skin = Skin {
     dark: false,
@@ -257,7 +273,12 @@ pub fn next() {
 pub fn diary() -> bool {
     matches!(
         current(),
-        Design::Journal | Design::Scrapbook | Design::Nightfall | Design::Logbook | Design::Skyline
+        Design::Journal
+            | Design::Scrapbook
+            | Design::ScrapbookDark
+            | Design::Nightfall
+            | Design::Logbook
+            | Design::Skyline
     )
 }
 
@@ -265,7 +286,7 @@ pub fn diary() -> bool {
 pub fn tinted() -> bool {
     matches!(
         current(),
-        Design::Shelf | Design::Scrapbook | Design::Skyline
+        Design::Shelf | Design::Scrapbook | Design::ScrapbookDark | Design::Skyline
     )
 }
 
@@ -286,12 +307,33 @@ pub fn skin() -> Option<Skin> {
             let Some(tint) = TINT.get() else {
                 return Some(SHELF);
             };
+            use horizon_theme::{contrast, glass::mix_oklab};
             let accent = crate::theme::readable_on_white(tint);
+            let page = mix_oklab(tint, SHELF.page, 0.20);
+            // As text it is on the tinted page too, darker than white.
+            let mut accent_text = accent;
+            while contrast(accent_text, page) < 4.5 {
+                accent_text = mix_oklab(SHELF.ink, accent_text, 0.1);
+            }
             Skin {
-                page: horizon_theme::glass::mix_oklab(tint, SHELF.page, 0.20),
+                page,
                 accent,
-                accent_text: accent,
+                accent_text,
                 ..SHELF
+            }
+        }
+        Design::ScrapbookDark => {
+            let Some(tint) = TINT.get() else {
+                return Some(NIGHT);
+            };
+            let tinted = |c| horizon_theme::glass::mix_oklab(tint, c, 0.12);
+            Skin {
+                page: tinted(NIGHT.page),
+                plate: tinted(NIGHT.plate),
+                float: tinted(NIGHT.float),
+                accent: tint,
+                accent_text: Glass::new(tint, 0., 0.).accent_soft,
+                ..NIGHT
             }
         }
         Design::Hotbar => HOTBAR,
@@ -361,7 +403,7 @@ pub fn play_shape() -> PlayShape {
             ..sized(168., 54., 18.)
         },
         Design::Atlas => sized(214., 50., 17.),
-        Design::Scrapbook => PlayShape {
+        Design::Scrapbook | Design::ScrapbookDark => PlayShape {
             radius: 26.,
             ..sized(150., 52., 18.)
         },
@@ -439,8 +481,17 @@ mod tests {
     /// are drawn on.
     #[test]
     fn every_design_reads() {
-        for (design, name) in ALL {
+        let tints = [
+            None,
+            Some(0x6b46ff),
+            Some(0xef4444),
+            Some(0x22c55e),
+            Some(0x3b82f6),
+            Some(0x8b8a99),
+        ];
+        for ((design, name), tint) in ALL.into_iter().flat_map(|d| tints.map(|t| (d, t))) {
             CURRENT.set(design);
+            TINT.set(tint);
             let shape = play_shape();
             if let Some(s) = skin() {
                 for ground in [s.page, s.plate, s.float] {
@@ -459,5 +510,6 @@ mod tests {
             }
         }
         CURRENT.set(Design::Overhaul);
+        TINT.set(None);
     }
 }

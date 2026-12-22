@@ -1,7 +1,29 @@
 //! The Scrapbook: the Journal's days kept as the Shelf would, in a light room of the instance's
 //! colour. The column is a card with the newest picture on it, the other instances stand on a
-//! shelf over the days, and what a day left is stuck in as large prints.
+//! shelf over the days, and what was played on a day is stuck in as large cards.
+//!
+//! At night (`ScrapbookDark`) the cards are dark, and the column has no picture on it: the
+//! instance, then Play, then the rows.
 use super::*;
+
+fn night() -> bool {
+    design::current() == Design::ScrapbookDark
+}
+
+/// What the cards are made of, and the same under the pointer.
+fn paper() -> Hsla {
+    match night() {
+        true => ui::color(ui::look().plate),
+        false => gpui::white(),
+    }
+}
+
+fn paper_over() -> Hsla {
+    match design::skin().filter(|_| night()) {
+        Some(skin) => ui::color(skin.float),
+        None => gpui::white().opacity(0.8),
+    }
+}
 
 pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launcher>) -> Div {
     let width = if l.narrow() { 244. } else { 296. };
@@ -9,8 +31,11 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
     let icon = (l.selected_instance().cloned()).map(|i| l.glass_instance_icon(&i, 48.));
     let side = picture_cache::Look::Fit(l.window_side());
     let shot = l.screenshots.list.first().map(|s| s.path.clone());
-    let cover = shot.and_then(|path| l.picture(&path, side, cx));
-    let name = diary::name(l, inner - 30., 34., cx);
+    let cover = shot
+        .filter(|_| !night())
+        .and_then(|path| l.picture(&path, side, cx));
+    let beside = if night() { 60. } else { 0. };
+    let name = diary::name(l, inner - 30. - beside, 34., cx);
     let play = diary::play(l, cx);
     let mut list = div()
         .id("scrap-rows")
@@ -54,30 +79,42 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
     // window keeps the height for the rows.
     let high = inner * 9. / 16.;
     let small = l.narrow();
-    let top = match small {
-        true => div().flex_none().children(icon),
-        false => div()
-            .relative()
+    let top = match (night(), small) {
+        (true, _) => div()
+            .flex()
             .flex_none()
-            .h(px(high))
-            .rounded(px(18.))
-            .bg(accent().opacity(0.35))
-            .child(div().size_full().overflow_hidden().children(cover.map(|c| {
-                img(c)
-                    .size_full()
-                    .rounded(px(18.))
-                    .object_fit(ObjectFit::Cover)
-            })))
-            .children(icon.map(|icon| {
+            .items_center()
+            .gap(px(12.))
+            .children(icon)
+            .child(name.flex_1().min_w_0()),
+        (_, true) => div().flex_none().children(icon).child(name.mt(px(10.))),
+        _ => div()
+            .flex_none()
+            .child(
                 div()
-                    .absolute()
-                    .left(px(12.))
-                    .bottom(px(-20.))
-                    .p(px(4.))
-                    .rounded(px(16.))
-                    .bg(gpui::white())
-                    .child(icon)
-            })),
+                    .relative()
+                    .flex_none()
+                    .h(px(high))
+                    .rounded(px(18.))
+                    .bg(accent().opacity(0.35))
+                    .child(div().size_full().overflow_hidden().children(cover.map(|c| {
+                        img(c)
+                            .size_full()
+                            .rounded(px(18.))
+                            .object_fit(ObjectFit::Cover)
+                    })))
+                    .children(icon.map(|icon| {
+                        div()
+                            .absolute()
+                            .left(px(12.))
+                            .bottom(px(-20.))
+                            .p(px(4.))
+                            .rounded(px(16.))
+                            .bg(paper())
+                            .child(icon)
+                    })),
+            )
+            .child(name.mt(px(28.))),
     };
     let rail = div().flex_none().h_full().p(px(16.)).pr_0().child(
         div()
@@ -87,12 +124,11 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
             .h_full()
             .p(px(16.))
             .rounded(px(28.))
-            .bg(gpui::white())
+            .bg(paper())
             .child(top)
-            .child(name.mt(px(if small { 10. } else { 28. })))
             .child(
                 ui::text(13.5, LIGHT, ink::STRONG)
-                    .mt(px(2.))
+                    .mt(px(if night() { 10. } else { 2. }))
                     .child(diary::played(l)),
             )
             .child(div().flex().mt(px(14.)).children(play))
@@ -123,14 +159,14 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
             .p(px(6.))
             .pr(px(18.))
             .rounded(px(22.))
-            .bg(gpui::white().opacity(if on { 1. } else { 0.55 }))
+            .bg(paper().opacity(if on { 1. } else { 0.55 }))
             .border_2()
             .border_color(if on {
                 accent()
             } else {
                 gpui::transparent_black()
             })
-            .hover(|s| s.bg(gpui::white()))
+            .hover(|s| s.bg(paper()))
             .child(
                 div()
                     .flex()
@@ -163,8 +199,8 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
             .justify_center()
             .w(px(72.))
             .rounded(px(22.))
-            .bg(gpui::white().opacity(0.4))
-            .hover(|s| s.bg(gpui::white()))
+            .bg(paper().opacity(0.4))
+            .hover(|s| s.bg(paper()))
             .tooltip(ui::tip(tr("New instance")))
             .child(ui::icon("plus-sign", 22., white(ink::BODY))),
         cx,
@@ -209,8 +245,8 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                 .h(px(196.))
                 .p(px(16.))
                 .rounded(px(24.))
-                .bg(gpui::white())
-                .when(open, |d| d.hover(|s| s.bg(gpui::white().opacity(0.8))))
+                .bg(paper())
+                .when(open, |d| d.hover(|s| s.bg(paper_over())))
                 .child(
                     div()
                         .flex()
