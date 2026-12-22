@@ -33,6 +33,7 @@ pub fn staged_mods(root: &Path) -> Vec<String> {
 const MOB_TURN: &[&str] = &[
     "living_change_target",
     "living_heal",
+    "living_heal_v3",
     "living_death_message",
     "living_breathe",
     "living_drown",
@@ -57,6 +58,9 @@ const MOB_TURN: &[&str] = &[
     "living_speed",
     "living_jump_power",
     "living_flying_speed",
+    "living_speed_v3",
+    "living_jump_power_v3",
+    "living_flying_speed_v3",
     "fluid_flow",
     "sound_type",
     // Called from an enderman's or a shulker's own teleport, in its AI step.

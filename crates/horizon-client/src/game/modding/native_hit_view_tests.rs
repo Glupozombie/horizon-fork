@@ -508,18 +508,51 @@ fn heal_and_motion_hooks_receive_live_entity_view() {
 
     struct Listener(Arc<Mutex<Vec<Seen>>>);
     impl Hooks for Listener {
-        fn subscribed(&self) -> &'static [Option<mod_api::HookId>] {
-            &[
-                Some(mod_api::HookId::LivingHeal),
-                Some(mod_api::HookId::LivingJumpPower),
-                Some(mod_api::HookId::LivingSpeed),
-                Some(mod_api::HookId::LivingFlyingSpeed),
-            ]
-        }
         fn living_heal(
             &self,
             _: &dyn mod_api::LoopContext,
-            event: &mut mod_api::LivingHealEvent<'_>,
+            event: &mut mod_api::LivingHealEvent,
+        ) -> Flow {
+            event.amount += 1.0;
+            Flow::Continue
+        }
+        fn living_jump_power(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingJumpPowerEvent<'_>,
+        ) {
+            event.power += 1.0;
+        }
+        fn living_speed(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingSpeedEvent<'_>,
+        ) {
+            event.speed += 1.0;
+        }
+        fn living_flying_speed(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingFlyingSpeedEvent<'_>,
+        ) {
+            event.speed += 1.0;
+        }
+        fn subscribed(&self) -> &'static [Option<mod_api::HookId>] {
+            &[
+                Some(mod_api::HookId::LivingHeal),
+                Some(mod_api::HookId::LivingHealV3),
+                Some(mod_api::HookId::LivingJumpPower),
+                Some(mod_api::HookId::LivingJumpPowerV3),
+                Some(mod_api::HookId::LivingSpeed),
+                Some(mod_api::HookId::LivingSpeedV3),
+                Some(mod_api::HookId::LivingFlyingSpeed),
+                Some(mod_api::HookId::LivingFlyingSpeedV3),
+            ]
+        }
+        fn living_heal_v3(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingHealV3Event<'_>,
         ) -> Flow {
             self.0
                 .lock()
@@ -530,10 +563,10 @@ fn heal_and_motion_hooks_receive_live_entity_view() {
             }
             Flow::Continue
         }
-        fn living_jump_power(
+        fn living_jump_power_v3(
             &self,
             _: &dyn mod_api::LoopContext,
-            event: &mut mod_api::LivingJumpPowerEvent<'_>,
+            event: &mut mod_api::LivingJumpPowerV3Event<'_>,
         ) {
             self.0
                 .lock()
@@ -541,10 +574,10 @@ fn heal_and_motion_hooks_receive_live_entity_view() {
                 .push(read_view("jump_power", event.living));
             event.power += 0.25;
         }
-        fn living_speed(
+        fn living_speed_v3(
             &self,
             _: &dyn mod_api::LoopContext,
-            event: &mut mod_api::LivingSpeedEvent<'_>,
+            event: &mut mod_api::LivingSpeedV3Event<'_>,
         ) {
             self.0
                 .lock()
@@ -552,10 +585,10 @@ fn heal_and_motion_hooks_receive_live_entity_view() {
                 .push(read_view("speed", event.living));
             event.speed += 0.1;
         }
-        fn living_flying_speed(
+        fn living_flying_speed_v3(
             &self,
             _: &dyn mod_api::LoopContext,
-            event: &mut mod_api::LivingFlyingSpeedEvent<'_>,
+            event: &mut mod_api::LivingFlyingSpeedV3Event<'_>,
         ) {
             self.0
                 .lock()
@@ -618,21 +651,27 @@ fn heal_and_motion_hooks_receive_live_entity_view() {
         let api_ctx = reader.context();
         let view = horizon_client::health::LiveEntityView::mob(&mob, loop_ctx.attributes());
 
+        // Both generations of each hook run at the game's call sites.
         let (mut amount, mut cancel) = (2.0, false);
-        mod_api::dispatch_living_heal(&api_ctx, mob.id, &view, &mut amount, &mut cancel);
+        horizon_client::hunger::fire_living_heal(&loop_ctx, mob.id, &view, &mut amount, &mut cancel);
+        assert_eq!(amount, 6.0, "(2 + 1) from the old hook, doubled by the new");
+        seen.lock().unwrap().clear();
+
+        let (mut amount, mut cancel) = (2.0, false);
+        mod_api::dispatch_living_heal_v3(&api_ctx, mob.id, &view, &mut amount, &mut cancel);
         assert_eq!(amount, 4.0);
         assert!(!cancel);
 
         let mut power = 0.42;
-        mod_api::dispatch_living_jump_power(&api_ctx, mob.id, &mob.kind.id, &view, &mut power);
+        mod_api::dispatch_living_jump_power_v3(&api_ctx, mob.id, &mob.kind.id, &view, &mut power);
         assert!((power - 0.67).abs() < 1e-6);
 
         let mut speed = 0.23;
-        mod_api::dispatch_living_speed(&api_ctx, mob.id, &mob.kind.id, &view, &mut speed);
+        mod_api::dispatch_living_speed_v3(&api_ctx, mob.id, &mob.kind.id, &view, &mut speed);
         assert!((speed - 0.33).abs() < 1e-6);
 
         let mut flying_speed = 0.02;
-        mod_api::dispatch_living_flying_speed(
+        mod_api::dispatch_living_flying_speed_v3(
             &api_ctx,
             mob.id,
             &mob.kind.id,

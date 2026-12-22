@@ -17,7 +17,8 @@ pub struct NativeClientHooks {
         fn(&LoopContext, u128, &str, Option<[i32; 3]>, [f64; 3], &mut bool),
     pub blockless_menu_still_valid_listens: fn(&str) -> bool,
     pub item_stacked_on_other: fn(&LoopContext, &mut crate::menu::StackedOnOther<'_>, &mut bool),
-    pub living_heal: fn(&LoopContext, u32, &dyn mod_api::LivingEntityView, &mut f32, &mut bool),
+    pub living_heal: fn(&LoopContext, u32, &mut f32, &mut bool),
+    pub living_heal_v3: fn(&LoopContext, u32, &dyn mod_api::LivingEntityView, &mut f32, &mut bool),
     /// `living_heal_cause`: the entity, the cause name and the amount applied.
     pub living_heal_cause: fn(&LoopContext, u32, &str, f32),
     /// `player_login_profile`: a login's UUID, name and profile properties, before the login
@@ -37,9 +38,13 @@ pub struct NativeClientHooks {
     pub living_fall: fn(&LoopContext, u32, &str, &mut f64, &mut f32, &mut bool),
     pub living_jump: fn(&LoopContext, u32, &str),
     pub living_jump_velocity: fn(&LoopContext, u32, &str, [f64; 3]),
-    pub living_jump_power: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
-    pub living_speed: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
-    pub living_flying_speed: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
+    pub living_jump_power: fn(&LoopContext, u32, &str, &mut f32),
+    pub living_jump_power_v3: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
+    pub living_speed: fn(&LoopContext, u32, &str, &mut f32),
+    pub living_speed_v3: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
+    pub living_flying_speed: fn(&LoopContext, u32, &str, &mut f32),
+    pub living_flying_speed_v3:
+        fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
     pub can_swim_in_fluid_listened: fn() -> bool,
     pub can_swim_in_fluid: CanSwimInFluid,
     pub living_fluid_travel_listened: fn() -> bool,
@@ -176,7 +181,13 @@ pub(crate) fn item_stacked_on_other(
     }
 }
 
-pub(crate) fn living_heal(
+pub(crate) fn living_heal(context: &LoopContext, entity: u32, amount: &mut f32, cancel: &mut bool) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.living_heal)(context, entity, amount, cancel);
+    }
+}
+
+pub(crate) fn living_heal_v3(
     context: &LoopContext,
     entity: u32,
     living: &dyn mod_api::LivingEntityView,
@@ -184,7 +195,7 @@ pub(crate) fn living_heal(
     cancel: &mut bool,
 ) {
     if let Some(hooks) = HOOKS.get() {
-        (hooks.living_heal)(context, entity, living, amount, cancel);
+        (hooks.living_heal_v3)(context, entity, living, amount, cancel);
     }
 }
 
@@ -313,7 +324,13 @@ pub(crate) fn living_jump_velocity(
     }
 }
 
-pub(crate) fn living_jump_power(
+pub(crate) fn living_jump_power(context: &LoopContext, entity: u32, kind: &str, power: &mut f32) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.living_jump_power)(context, entity, kind, power);
+    }
+}
+
+pub(crate) fn living_jump_power_v3(
     context: &LoopContext,
     entity: u32,
     kind: &str,
@@ -321,11 +338,17 @@ pub(crate) fn living_jump_power(
     power: &mut f32,
 ) {
     if let Some(hooks) = HOOKS.get() {
-        (hooks.living_jump_power)(context, entity, kind, living, power);
+        (hooks.living_jump_power_v3)(context, entity, kind, living, power);
     }
 }
 
-pub(crate) fn living_speed(
+pub(crate) fn living_speed(context: &LoopContext, entity: u32, kind: &str, speed: &mut f32) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.living_speed)(context, entity, kind, speed);
+    }
+}
+
+pub(crate) fn living_speed_v3(
     context: &LoopContext,
     entity: u32,
     kind: &str,
@@ -333,11 +356,17 @@ pub(crate) fn living_speed(
     speed: &mut f32,
 ) {
     if let Some(hooks) = HOOKS.get() {
-        (hooks.living_speed)(context, entity, kind, living, speed);
+        (hooks.living_speed_v3)(context, entity, kind, living, speed);
     }
 }
 
-pub(crate) fn living_flying_speed(
+pub(crate) fn living_flying_speed(context: &LoopContext, entity: u32, kind: &str, speed: &mut f32) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.living_flying_speed)(context, entity, kind, speed);
+    }
+}
+
+pub(crate) fn living_flying_speed_v3(
     context: &LoopContext,
     entity: u32,
     kind: &str,
@@ -345,7 +374,7 @@ pub(crate) fn living_flying_speed(
     speed: &mut f32,
 ) {
     if let Some(hooks) = HOOKS.get() {
-        (hooks.living_flying_speed)(context, entity, kind, living, speed);
+        (hooks.living_flying_speed_v3)(context, entity, kind, living, speed);
     }
 }
 

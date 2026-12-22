@@ -1817,10 +1817,18 @@ fn wire_loopback_roundtrip_and_atomic_writeback() {
         }
     }
     let living = TestLivingView;
-    let mut event = mod_api::LivingJumpPowerEvent {
+    let mut viewed = mod_api::LivingJumpPowerV3Event {
         entity: 42,
         kind: "original",
         living: &living,
+        power: 1.5,
+    };
+    module.living_jump_power_v3(&Context, &mut viewed);
+    assert_eq!(viewed.power, 7.25);
+    assert_eq!(viewed.kind, "original");
+    let mut event = mod_api::LivingJumpPowerEvent {
+        entity: 42,
+        kind: "original",
         power: 1.5,
     };
     module.living_jump_power(&Context, &mut event);

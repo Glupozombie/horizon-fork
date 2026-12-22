@@ -1,0 +1,13 @@
+ids = [
+    "hook:living_heal",
+    "hook:living_jump_power",
+    "hook:living_speed",
+    "hook:living_flying_speed",
+    "method:Hooks::living_heal",
+    "method:Hooks::living_jump_power",
+    "method:Hooks::living_speed",
+    "method:Hooks::living_flying_speed",
+    "type:LivingHealEvent",
+]
+why = "Heal, jump power, speed and flying speed hooks are back at version 2, as mods were built against them. The read-only live entity view they briefly passed is now on `living_heal_v3`, `living_jump_power_v3`, `living_speed_v3` and `living_flying_speed_v3`."
+migrate = "Mods built for version 2 need nothing. A mod written against the unreleased version 3 signatures renames its methods to the `_v3` hooks (and named injections to their `_v3` names, `hook_version = 3`)."

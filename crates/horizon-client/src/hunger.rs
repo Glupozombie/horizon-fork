@@ -18,16 +18,34 @@ use horizon_world::{
 };
 
 /// A living entity is about to heal. Mods may change the amount or cancel.
-/// `entity` identifies the affected entity and `living` lends a read-only live view of it.
+/// `entity` identifies the affected entity.
 #[inline(never)]
-pub fn native_living_heal(
+pub fn native_living_heal(context: &LoopContext, entity: u32, amount: &mut f32, cancel: &mut bool) {
+    crate::native_client_hooks::living_heal(context, entity, amount, cancel);
+}
+
+/// [`native_living_heal`] with `living`, a read-only live view of the entity.
+#[inline(never)]
+pub fn native_living_heal_v3(
     context: &LoopContext,
     entity: u32,
     living: &dyn mod_api::LivingEntityView,
     amount: &mut f32,
     cancel: &mut bool,
 ) {
-    crate::native_client_hooks::living_heal(context, entity, living, amount, cancel);
+    crate::native_client_hooks::living_heal_v3(context, entity, living, amount, cancel);
+}
+
+/// Both heal hooks, in order: the one with the view starts from the other's answer.
+pub fn fire_living_heal(
+    context: &LoopContext,
+    entity: u32,
+    living: &dyn mod_api::LivingEntityView,
+    amount: &mut f32,
+    cancel: &mut bool,
+) {
+    native_living_heal(context, entity, amount, cancel);
+    native_living_heal_v3(context, entity, living, amount, cancel);
 }
 
 /// A living entity healed by `amount` for `cause` (`living_heal_cause`, listen only).
@@ -65,7 +83,7 @@ impl PlayerMotion {
                 let mut amount = 1.0;
                 let mut cancel = false;
                 let view = crate::health::LiveEntityView::player(self, None);
-                native_living_heal(
+                fire_living_heal(
                     context,
                     self.entity_id as u32,
                     &view,
@@ -305,7 +323,7 @@ impl FoodWorld for TickWorld<'_> {
             self.attributes,
             &self.status.active_effects,
         );
-        native_living_heal(
+        fire_living_heal(
             self.context,
             self.entity as u32,
             &view,

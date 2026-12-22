@@ -1846,13 +1846,7 @@ impl Mob {
     fn speed(&self, w: &MobWorld) -> f32 {
         let mut speed = self.ai.speed;
         let view = crate::health::LiveEntityView::mob(self, Some(w.attributes));
-        crate::motion::native_living_speed(
-            w.loop_context,
-            self.id,
-            &self.kind.id,
-            &view,
-            &mut speed,
-        );
+        crate::motion::fire_living_speed(w.loop_context, self.id, &self.kind.id, &view, &mut speed);
         speed
     }
     /// `LivingEntity.getFlyingSpeed`, through the `living_flying_speed` hook.
@@ -1863,13 +1857,7 @@ impl Mob {
             0.02
         };
         let view = crate::health::LiveEntityView::mob(self, context.attributes());
-        crate::motion::native_living_flying_speed(
-            context,
-            self.id,
-            &self.kind.id,
-            &view,
-            &mut speed,
-        );
+        crate::motion::fire_living_flying_speed(context, self.id, &self.kind.id, &view, &mut speed);
         speed
     }
     /// `LivingEntity.getEffectiveGravity`: the gravity, floored to 0.01 while a
@@ -2408,7 +2396,7 @@ impl Mob {
     pub fn jump_power_with(&self, w: &MobWorld, multiplier: f32) -> f32 {
         let mut power = self.jump_power_with_factor(multiplier, self.block_jump_factor(w));
         let view = crate::health::LiveEntityView::mob(self, Some(w.attributes));
-        crate::motion::native_living_jump_power(
+        crate::motion::fire_living_jump_power(
             w.loop_context,
             self.id,
             &self.kind.id,

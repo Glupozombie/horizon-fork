@@ -1349,7 +1349,7 @@ impl Game<'_> {
                         // The effect tick holds the list while it heals: the status has it.
                         Some(self.potions.effects.list.as_slice()).filter(|l| !l.is_empty()),
                     );
-                    horizon_client::hunger::native_living_heal(
+                    horizon_client::hunger::fire_living_heal(
                         &self.loop_context,
                         player.entity_id as u32,
                         &view,

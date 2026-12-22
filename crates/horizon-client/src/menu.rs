@@ -4823,9 +4823,9 @@ pub(crate) mod tests {
         let values = |context: &LoopContext| {
             let (mut jump, mut speed, mut flying) = (0.5, 0.1, 0.02);
             let view = crate::health::LiveEntityView::bare(1, "minecraft:cow");
-            crate::motion::native_living_jump_power(context, 1, "minecraft:cow", &view, &mut jump);
-            crate::motion::native_living_speed(context, 1, "minecraft:cow", &view, &mut speed);
-            crate::motion::native_living_flying_speed(
+            crate::motion::fire_living_jump_power(context, 1, "minecraft:cow", &view, &mut jump);
+            crate::motion::fire_living_speed(context, 1, "minecraft:cow", &view, &mut speed);
+            crate::motion::fire_living_flying_speed(
                 context,
                 1,
                 "minecraft:cow",
@@ -4995,7 +4995,7 @@ pub(crate) mod tests {
         let health = |context: &LoopContext| {
             let (mut amount, mut cancel) = (2.0, false);
             let view = crate::health::LiveEntityView::bare(1, "minecraft:cow");
-            crate::hunger::native_living_heal(context, 1, &view, &mut amount, &mut cancel);
+            crate::hunger::fire_living_heal(context, 1, &view, &mut amount, &mut cancel);
             let (mut drowning, mut damage, mut cancel_drown) = (false, 2.0, false);
             crate::breathing::native_living_drown(
                 context,

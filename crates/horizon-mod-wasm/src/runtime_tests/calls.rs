@@ -514,3 +514,38 @@ fn a_std_with_another_group_state_is_refused() {
         assert!(refused(&std("unreachable", "")).contains("doesn't say how much group state"));
     })
 }
+
+/// The four living hooks' hashes as the published SDK c666da0 compiled them, before they gained
+/// a live entity view on hooks of their own: a mod built with it still loads and is called.
+#[test]
+fn a_mod_built_before_the_living_views_loads_and_is_called() {
+    crate::test_stack::on_guest_stack(|| {
+        const SDK: &str = "c666da0ce8ba97d5542e9d321d40f9df10455e29";
+        let core = horizon_mod_package::manifest::WASM_COMPATIBLE_CORES
+            .iter()
+            .find(|core| core.sdks.contains(&SDK))
+            .unwrap()
+            .compiled;
+        let theirs = [
+            ("Hooks::living_heal", 0xdec3_e962_3d85_48e3_u64),
+            ("Hooks::living_jump_power", 0x5ceb_eda1_7e19_bc88),
+            ("Hooks::living_speed", 0x58af_219f_62b8_bfc5),
+            ("Hooks::living_flying_speed", 0x0060_a059_a5fa_8881),
+        ];
+        let table = theirs.map(|(key, hash)| (key.to_owned(), hash, true));
+        let bytes = member_of(
+            core,
+            &[],
+            &table,
+            "i32.const 2048 i64.const 41 i64.store i64.const 8796093022216",
+        );
+        let module = load_using(&bytes, &theirs.map(|(key, _)| key)).unwrap();
+        for (key, _) in theirs {
+            let (id, _) = crate::boundary::EXPORT_NAMES
+                .iter()
+                .find(|(_, name)| *name == key)
+                .unwrap();
+            assert_eq!(run(&module, *id), Some(41), "{key}");
+        }
+    })
+}
