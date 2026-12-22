@@ -119,6 +119,17 @@ pub fn contacts_around(
     contacts_near(world, facts, lo, hi)
 }
 
+/// [`contacts_around`] for every cell a move's block sweeps reach: an entity
+/// whose box went from `from` to `to`, straight or one axis at a time.
+pub fn contacts_moving(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    from: horizon_core::geometry::Aabb,
+    to: horizon_core::geometry::Aabb,
+) -> u16 {
+    contacts_around(world, facts, from.union_bounds(to))
+}
+
 /// The largest inset a scan gated by [`contacts_around`] deflates its box by
 /// (`LivingEntity`'s 0.001; the others use 1.0E-5 or 1.0E-7).
 pub const MAX_INSET: f64 = 0.001;
@@ -1089,3 +1100,6 @@ mod around_cells_tests;
 
 #[cfg(test)]
 mod section_contacts_tests;
+
+#[cfg(test)]
+mod moving_cells_tests;
