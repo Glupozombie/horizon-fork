@@ -421,6 +421,10 @@ mod sleep_hooks_tests;
 #[path = "tests/sleep_level_tests.rs"]
 mod sleep_level_tests;
 #[cfg(test)]
+#[path = "tests/vanished_leak_tests.rs"]
+mod vanished_leak_tests;
+
+#[cfg(test)]
 mod sleep_status_tests {
     use crate::game::Game;
 

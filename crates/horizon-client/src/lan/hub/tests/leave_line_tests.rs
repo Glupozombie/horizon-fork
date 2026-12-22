@@ -38,3 +38,19 @@ fn a_player_shown_again_before_the_sync_leaves_with_its_line() {
     assert!(told_left(&rx));
     assert!(!hub.guests[0].tab_hidden.contains(&2));
 }
+
+#[test]
+fn a_hidden_player_leaves_without_a_trace_for_those_it_is_hidden_from() {
+    let (mut hub, rx) = hub_with_a_guest();
+    let _alice = add_alice(&mut hub);
+    hub.hidden.insert(2, 4);
+    hub.guests.update(0, |g| {
+        g.tab_hidden.insert(2);
+    });
+    while rx.try_recv().is_ok() {}
+    alice_leaves(&mut hub);
+    assert!(!sent(&rx).iter().any(|packet| matches!(
+        packet,
+        C::PlayerInfoRemove(_) | C::RemoveEntities(_) | C::SystemChat(_)
+    )));
+}

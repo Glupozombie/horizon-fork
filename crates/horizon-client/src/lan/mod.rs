@@ -2626,6 +2626,23 @@ mod tests {
         assert!(rebuilt.contains(r#""online":2"#), "{rebuilt}");
     }
 
+    #[test]
+    fn a_status_answer_neither_counts_nor_names_a_hidden_player() {
+        let lan = status_lan();
+        let address = "127.0.0.1:1".parse().unwrap();
+        assert!(lan.shared.try_admit(address, 7, "Staff").is_none());
+        assert!(lan.shared.try_admit(address, 8, "Guest").is_none());
+        assert_eq!(lan.shared.status_parts().online, 2);
+        // The cached answer goes with the hide.
+        lan.shared.change_names(1, 7, |n| {
+            n.hidden.insert(7, hub::Hub::NODE_HIDDEN);
+        });
+        let parts = lan.shared.status_parts();
+        assert_eq!(parts.online, 1);
+        assert_eq!(parts.sample, vec![("Guest".to_owned(), 8)]);
+        assert_eq!(lan.shared.online(), 2, "still counted against the limit");
+    }
+
     /// The game answers a waiting request: what it writes into the parts is what goes out,
     /// and the ask carries the protocol and the host the client typed.
     #[test]
