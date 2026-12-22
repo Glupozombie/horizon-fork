@@ -295,5 +295,6 @@ fn a_server_with_no_window_makes_no_blast_particles() {
         assert!(!blast(game));
         game.options.dedicated = None;
         assert!(blast(game));
-    });
+    })
+    .expect("prepared resources (HORIZON_TEST_RESOURCES)");
 }
