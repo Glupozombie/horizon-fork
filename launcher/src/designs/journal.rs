@@ -76,11 +76,11 @@ pub(super) fn frame(l: &mut Launcher, page: AnyElement, cx: &mut Context<Launche
 
 pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> Div {
     let mut diary = div().flex().flex_col().px(px(28.)).pt(px(34.)).pb(px(24.));
-    let days = diary::days(home.worlds, home.shots);
+    let days = diary::days(l, home.worlds);
     if days.is_empty() {
         diary = diary.child(diary::blank());
     }
-    for (n, day) in days.into_iter().take(12).enumerate() {
+    for (n, day) in days.iter().enumerate() {
         let mut list = div()
             .flex()
             .flex_col()
@@ -88,55 +88,64 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
             .min_w_0()
             .gap(px(10.))
             .pb(px(30.));
-        for (k, w) in day.worlds.iter().enumerate() {
+        for (k, entry) in day.entries.iter().enumerate() {
+            // The last thing played is the likeliest to go on with: its button is filled,
+            // and it is larger where there is room.
+            let first = (n, k) == (0, 0) && !l.narrow();
+            let filled = (n, k) == (0, 0);
+            let open = entry.open(l);
+            let resume = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(if first { 46. } else { 38. }))
+                .px(px(if first { 24. } else { 18. }))
+                .rounded_full()
+                .bg(if filled {
+                    accent()
+                } else {
+                    accent().opacity(0.12)
+                })
+                .child(
+                    ui::text(if first { 16. } else { 14.5 }, SEMI, 1.)
+                        .text_color(if filled {
+                            ui::color(ui::look().on_accent)
+                        } else {
+                            accent_text()
+                        })
+                        .child(tr("Resume")),
+                );
             let el = div()
-                .id(SharedString::from(format!("journal-world-{n}-{k}")))
+                .id(SharedString::from(format!("journal-entry-{n}-{k}")))
                 .flex()
                 .items_center()
-                .gap(px(16.))
-                .p(px(12.))
+                .gap(px(if first { 20. } else { 16. }))
+                .p(px(if first { 16. } else { 12. }))
+                .pr(px(20.))
                 .rounded(px(16.))
                 .bg(ui::color(0x14353f))
-                .hover(|s| s.bg(ui::color(0x1b424e)))
-                .child(l.world_picture(w, 56., 56.))
+                .when(open, |d| d.hover(|s| s.bg(ui::color(0x1b424e))))
+                .child(entry.picture(l, if first { 104. } else { 56. }))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(title(20., 1.3).truncate().child(w.name.clone()))
-                        .child(ui::text(14.5, LIGHT, ink::STRONG).truncate().child(format!(
-                            "{} · {}",
-                            tr(w.mode),
-                            megabytes(w.size)
-                        ))),
+                        .child(
+                            title(if first { 30. } else { 20. }, 1.3)
+                                .truncate()
+                                .child(entry.name()),
+                        )
+                        .child(
+                            ui::tabular(ui::text(14.5, LIGHT, ink::STRONG))
+                                .truncate()
+                                .child(entry.line(l)),
+                        ),
                 )
-                .child(
-                    ui::text(15., SEMI, 1.)
-                        .text_color(accent_text())
-                        .pr(px(8.))
-                        .child(tr("Continue")),
-                );
-            list = list.child(l.on_world(el, w, cx));
-        }
-        if !day.shots.is_empty() {
-            let one = day.shots.len() == 1;
-            let mut row = div().flex().gap(px(10.));
-            for shot in day.shots.iter().take(3) {
-                row = row.child(diary::photo(
-                    l,
-                    shot,
-                    |d| {
-                        d.flex_1()
-                            .max_w(px(if one { 440. } else { 360. }))
-                            .h(px(if one { 216. } else { 176. }))
-                            .rounded(px(14.))
-                    },
-                    cx,
-                ));
-            }
-            list = list.child(row);
+                .child(ui::tabular(ui::text(14., LIGHT, ink::BODY)).child(entry.clock()))
+                .when(open, |d| d.child(resume));
+            list = list.child(entry.on(l, el, cx));
         }
         diary = diary.child(
             div()

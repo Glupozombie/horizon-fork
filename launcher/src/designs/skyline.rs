@@ -87,7 +87,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
         )
         .child(div().flex().mt(px(22.)).children(play));
 
-    let days = diary::days(home.worlds, home.shots);
+    let days = diary::days(l, home.worlds);
     let mut line = div()
         .id("sky-days")
         .flex()
@@ -97,74 +97,65 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
     if days.is_empty() {
         line = line.child(diary::blank());
     }
-    for (n, day) in days.into_iter().take(14).enumerate() {
+    for (n, day) in days.iter().enumerate() {
         let mut inner = div().relative().flex().flex_col().gap(px(4.)).p(px(8.));
-        // The day's first picture, else the world's own.
-        match (day.shots.first(), day.worlds.first()) {
-            (Some(shot), _) => {
-                inner = inner.child(diary::photo(
-                    l,
-                    shot,
-                    |d| d.w_full().h(px(150.)).rounded(px(16.)),
-                    cx,
-                ));
-            }
-            (None, Some(w)) => {
-                inner = inner.child(
-                    div()
-                        .w_full()
-                        .h(px(150.))
-                        .rounded(px(16.))
-                        .overflow_hidden()
-                        .child(l.world_picture(w, 262., 150.)),
-                );
-            }
-            _ => {}
-        }
-        if day.shots.len() > 1 {
-            let high = if day.shots.len() == 2 { 110. } else { 56. };
-            let mut more = div().flex().gap(px(6.)).pt(px(2.));
-            for shot in day.shots.iter().skip(1).take(3) {
-                more = more.child(diary::photo(
-                    l,
-                    shot,
-                    |d| d.flex_1().h(px(high)).rounded(px(12.)),
-                    cx,
-                ));
-            }
-            inner = inner.child(more);
-        }
-        for (k, w) in day.worlds.iter().take(3).enumerate() {
-            let group = SharedString::from(format!("sky-world-{n}-{k}"));
-            let el = div()
-                .id(group.clone())
-                .group(group.clone())
+        for (k, entry) in day.entries.iter().enumerate() {
+            let open = entry.open(l);
+            let group = SharedString::from(format!("sky-entry-{n}-{k}"));
+            // The day's last is a card, the ones before it rows under it.
+            let play = div().flex().w(px(20.)).justify_end().when(open, |d| {
+                d.child(
+                    ui::icon("play", 17., white(ink::STRONG))
+                        .group_hover(group.clone(), |s| s.text_color(white(1.))),
+                )
+            });
+            let words = div()
                 .flex()
-                .items_center()
-                .gap(px(10.))
-                .p(px(6.))
-                .rounded(px(14.))
-                .hover(|s| s.bg(white(0.08)))
-                .child(l.world_picture(w, 40., 40.))
+                .flex_col()
+                .flex_1()
+                .min_w_0()
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(ui::text(15., SEMI, 1.).truncate().child(w.name.clone()))
-                        .child(ui::text(13., LIGHT, ink::STRONG).truncate().child(format!(
-                            "{} · {}",
-                            tr(w.mode),
-                            megabytes(w.size)
-                        ))),
+                    title(if k == 0 { 20. } else { 15.5 }, 1.3)
+                        .truncate()
+                        .child(entry.name()),
                 )
                 .child(
-                    ui::icon("play", 16., white(ink::BODY))
-                        .mr(px(6.))
-                        .group_hover(group, |s| s.text_color(white(1.))),
+                    ui::tabular(ui::text(13., LIGHT, ink::STRONG))
+                        .truncate()
+                        .child(match k {
+                            0 => entry.line(l),
+                            _ => entry.state(l).unwrap_or_else(|| entry.kind().into()),
+                        }),
                 );
-            inner = inner.child(l.on_world(el, w, cx));
+            let clock = ui::tabular(ui::text(13., LIGHT, ink::BODY)).child(entry.clock());
+            let el = div()
+                .id(group.clone())
+                .group(group)
+                .flex()
+                .p(px(8.))
+                .rounded(px(16.))
+                .when(open, |d| d.hover(|s| s.bg(white(0.08))));
+            let el = if k == 0 {
+                el.flex_col()
+                    .gap(px(12.))
+                    .bg(white(0.05))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(entry.picture(l, 112.))
+                            .child(clock.pr(px(4.))),
+                    )
+                    .child(div().flex().items_center().child(words).child(play))
+            } else {
+                el.items_center()
+                    .gap(px(10.))
+                    .child(entry.picture(l, 40.))
+                    .child(words)
+                    .child(clock)
+                    .child(play)
+            };
+            inner = inner.child(entry.on(l, el, cx));
         }
         line = line.child(
             div()
@@ -188,13 +179,14 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                                 .h(px(2.))
                                 .bg(white(0.22)),
                         )
-                        .child(div().absolute().left_0().size(px(11.)).rounded_full().bg(
-                            if n == 0 {
-                                accent_text()
-                            } else {
-                                ui::color(0x9a8fb8)
-                            },
-                        )),
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .size(px(11.))
+                                .rounded_full()
+                                .bg(if n == 0 { accent_text() } else { white(0.55) }),
+                        ),
                 )
                 .child(crate::glass::plate(24.).w(px(280.)).child(inner)),
         );

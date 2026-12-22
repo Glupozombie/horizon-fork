@@ -1386,7 +1386,6 @@
   "Boarding pass": "Boarding pass",
   "Change instance": "Change instance",
   "Closed": "Closed",
-  "Continue": "Continue",
   "Destination": "Destination",
   "Last played": "Last played",
   "Mode": "Mode",
@@ -1399,8 +1398,9 @@
   "Time played": "Time played",
   "Today": "Today",
   "Yesterday": "Yesterday",
-  "Journal": "Journal",
   "Browse": "Browse",
   "Host": "Host",
-  "Your worlds and screenshots appear here, day by day.": "Your worlds and screenshots appear here, day by day."
+  "Resume": "Resume",
+  "Singleplayer": "Singleplayer",
+  "The worlds you play and the servers you join appear here.": "The worlds you play and the servers you join appear here."
 }

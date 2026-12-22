@@ -268,13 +268,13 @@ impl Launcher {
         }
     }
 
-    /// Whether the window is too narrow for a design's whole layout.
     /// A small window has no room for Browse's details beside a diary design's column: a press
     /// on a project opens its page there.
     pub(crate) fn mods_alone(&self) -> bool {
         design::diary() && self.narrow()
     }
 
+    /// Whether the window is too narrow for a design's whole layout.
     fn narrow(&self) -> bool {
         self.window_width < 1180.
     }

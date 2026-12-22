@@ -66,11 +66,6 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
             .truncate()
             .child(s)
     };
-    let time = |t: std::time::SystemTime| {
-        chrono::DateTime::<chrono::Local>::from(t)
-            .format("%H:%M")
-            .to_string()
-    };
     // The margin a page of a logbook has: the time, then the red line.
     let line = |t: String| {
         div()
@@ -98,11 +93,11 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
         .px(px(28.))
         .pt(px(16.))
         .pb(px(20.));
-    let days = diary::days(home.worlds, home.shots);
+    let days = diary::days(l, home.worlds);
     if days.is_empty() {
         log = log.child(diary::blank().pt(px(12.)));
     }
-    for (n, day) in days.into_iter().take(14).enumerate() {
+    for (n, day) in days.iter().enumerate() {
         log = log.child(
             div()
                 .flex()
@@ -113,10 +108,9 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                 .child(title(16., 1.3).flex_none().child(diary::day_name(day.date)))
                 .child(rule(0.12).flex_1()),
         );
-        // The lines of a day, the latest first as the days are.
-        let mut lines = Vec::new();
-        for (k, w) in day.worlds.iter().enumerate() {
-            let group = SharedString::from(format!("log-world-{n}-{k}"));
+        for (k, entry) in day.entries.iter().enumerate() {
+            let open = entry.open(l);
+            let group = SharedString::from(format!("log-entry-{n}-{k}"));
             let el = div()
                 .id(group.clone())
                 .group(group.clone())
@@ -126,42 +120,27 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                 .items_center()
                 .gap(px(12.))
                 .h(px(44.))
-                .hover(|s| s.bg(white(0.04)))
-                .child(l.world_picture(w, 30., 30.))
+                .when(open, |d| d.hover(|s| s.bg(white(0.04))))
+                .child(entry.picture(l, 30.))
                 .child(
                     ui::text(14.5, MEDIUM, 1.)
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(w.name.clone()),
+                        .child(entry.name()),
                 )
-                .child(cell(74., tr(w.mode).to_string()))
-                .when(wide, |d| {
-                    d.child(cell(52., w.version.clone().unwrap_or_default()))
-                        .child(cell(54., megabytes(w.size)))
-                })
-                .child(
-                    ui::icon("play", 15., white(ink::DIM))
-                        .mr(px(8.))
-                        .group_hover(group, |s| s.text_color(accent_text())),
-                );
-            let el = l.on_world(el, w, cx);
-            lines.push((w.last_played, line(time(w.last_played)).child(el)));
+                .child(cell(92., entry.kind().into()))
+                .child(cell(82., entry.state(l).unwrap_or_default()))
+                .when(wide, |d| d.child(cell(44., entry.version())))
+                .child(div().flex().w(px(24.)).when(open, |d| {
+                    d.child(
+                        ui::icon("play", 15., white(ink::DIM))
+                            .group_hover(group, |s| s.text_color(accent_text())),
+                    )
+                }));
+            let el = entry.on(l, el, cx);
+            log = log.child(line(entry.clock()).child(el));
         }
-        if let Some((_, first)) = day.shots.first() {
-            let mut strip = div().flex().flex_1().min_w_0().gap(px(6.)).py(px(7.));
-            for shot in day.shots.iter().take(4) {
-                strip = strip.child(diary::photo(
-                    l,
-                    shot,
-                    |d| d.w(px(150.)).h(px(84.)).rounded(px(5.)),
-                    cx,
-                ));
-            }
-            lines.push((first.taken, line(time(first.taken)).child(strip)));
-        }
-        lines.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        log = log.children(lines.into_iter().map(|(_, line)| line));
     }
     let mut page = div().flex().child(log);
     if wide {

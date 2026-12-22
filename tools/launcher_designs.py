@@ -12,8 +12,10 @@ Needs Xvfb, ImageMagick's `import`, a Vulkan driver (lavapipe will do), numpy an
 servers get names under `.example` when /etc/hosts can be written, else loopback addresses.
 """
 import argparse
+import base64
 import concurrent.futures as cf
 import gzip
+import io
 import json
 import os
 import shutil
@@ -63,6 +65,12 @@ SERVERS = [
 
 
 # --- NBT -------------------------------------------------------------------------------------
+
+# Joined servers: address, port, hours ago. The last isn't in the list, as one joined directly.
+JOINED = [("play.harbor.example", 25565, 5.2), ("party.blocks.example", 25565, 21),
+          ("play.playhorizon.dev", 25565, 52), ("quiet.realm.example", 25565, 98),
+          ("mc.lantern.example", 25570, 170)]
+
 
 def nbt(value):
     """(tag id, payload) of a Python value: dict, list, str, ("l", n) long, ("b", n) byte, int."""
@@ -259,6 +267,13 @@ def tile(kind):
 
 # --- The profile -------------------------------------------------------------------------------
 
+def picture(art, seed):
+    """A server's picture as servers.dat keeps it."""
+    out = io.BytesIO()
+    Image.open(art / f"{seed}.png").crop((280, 0, 1000, 720)).resize((64, 64)).save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
 def make_profile(root: Path, art: Path):
     shutil.rmtree(root, ignore_errors=True)
     launcher, game = root / "launcher", root / "game"
@@ -303,7 +318,15 @@ def make_profile(root: Path, art: Path):
             shutil.copy(art / f"{seed}.png", file)
             os.utime(file, (when, when))
         (home / "servers.dat").write_bytes(nbt_file({"servers": [
-            {"name": n, "ip": ip, "hidden": ("b", 0)} for n, ip, *_ in SERVERS]}))
+            {"name": n, "ip": ip, "hidden": ("b", 0)} | ({"icon": picture(art, seed)} if seed else {})
+            for (n, ip, *_), seed in zip(SERVERS, (34, 21, None, None))]}))
+        # The game's logs, which say when a server was joined.
+        logs = home / "logs"
+        logs.mkdir()
+        for n, (address, port, ago) in enumerate(JOINED if i == 0 else JOINED[i - 1:i + 1], 1):
+            when = time.localtime(NOW - ago * HOUR)
+            line = time.strftime("[%H:%M:%S]", when) + f" [Server Connector #1/INFO]: Connecting to {address}, {port}\n"
+            (logs / f"{time.strftime('%Y-%m-%d', when)}-{n}.log.gz").write_bytes(gzip.compress(line.encode()))
         packs = home / "resourcepacks"
         packs.mkdir()
         for pack in ("Faithful Meadow", "Quiet Interface", "Low Fire"):

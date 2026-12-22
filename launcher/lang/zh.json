@@ -2110,7 +2110,6 @@
   "Boarding pass": "登机牌",
   "Change instance": "更换实例",
   "Closed": "已关闭",
-  "Continue": "继续",
   "Destination": "目的地",
   "Last played": "上次游玩",
   "Mode": "模式",
@@ -2123,8 +2122,9 @@
   "Time played": "游玩时间",
   "Today": "今天",
   "Yesterday": "昨天",
-  "Journal": "日记",
   "Browse": "浏览",
   "Host": "开服",
-  "Your worlds and screenshots appear here, day by day.": "你的世界和截图会按日期显示在这里。"
+  "Resume": "继续游玩",
+  "Singleplayer": "单人游戏",
+  "The worlds you play and the servers you join appear here.": "你玩过的世界和加入过的服务器会显示在这里。"
 }

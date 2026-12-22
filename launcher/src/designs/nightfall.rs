@@ -87,66 +87,63 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
         .px(px(28.))
         .pt(px(40.))
         .pb(px(24.));
-    let days = diary::days(home.worlds, home.shots);
+    let days = diary::days(l, home.worlds);
     if days.is_empty() {
         panes = panes.child(diary::blank());
     }
-    for (n, day) in days.into_iter().take(12).enumerate() {
+    for (n, day) in days.iter().enumerate() {
         let mut inner = div()
             .relative()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(4.))
             .p(px(14.))
             .child(
                 title(17., 1.3)
                     .px(px(6.))
-                    .pb(px(2.))
+                    .pb(px(4.))
                     .child(diary::day_name(day.date)),
             );
-        for (k, w) in day.worlds.iter().enumerate() {
-            let group = SharedString::from(format!("night-world-{n}-{k}"));
+        for (k, entry) in day.entries.iter().enumerate() {
+            let first = (n, k) == (0, 0);
+            let open = entry.open(l);
+            let group = SharedString::from(format!("night-entry-{n}-{k}"));
             let el = div()
                 .id(group.clone())
                 .group(group.clone())
                 .flex()
                 .items_center()
-                .gap(px(14.))
+                .gap(px(16.))
                 .p(px(6.))
+                .pr(px(12.))
                 .rounded(px(14.))
-                .hover(|s| s.bg(white(0.07)))
-                .child(l.world_picture(w, 48., 48.))
+                .when(open, |d| d.hover(|s| s.bg(white(0.07))))
+                .child(entry.picture(l, if first { 92. } else { 52. }))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(ui::text(16., SEMI, 1.).truncate().child(w.name.clone()))
-                        .child(ui::text(13.5, LIGHT, ink::STRONG).truncate().child(format!(
-                            "{} · {}",
-                            tr(w.mode),
-                            megabytes(w.size)
-                        ))),
+                        .child(
+                            title(if first { 26. } else { 17. }, 1.3)
+                                .truncate()
+                                .child(entry.name()),
+                        )
+                        .child(
+                            ui::tabular(ui::text(14., LIGHT, ink::STRONG))
+                                .truncate()
+                                .child(entry.line(l)),
+                        ),
                 )
-                .child(
-                    ui::icon("play", 18., white(ink::BODY))
-                        .mr(px(10.))
-                        .group_hover(group, |s| s.text_color(white(1.))),
-                );
-            inner = inner.child(l.on_world(el, w, cx));
-        }
-        if !day.shots.is_empty() {
-            let mut row = div().flex().gap(px(8.)).px(px(6.));
-            for shot in day.shots.iter().take(3) {
-                row = row.child(diary::photo(
-                    l,
-                    shot,
-                    |d| d.flex_1().max_w(px(380.)).h(px(170.)).rounded(px(14.)),
-                    cx,
-                ));
-            }
-            inner = inner.child(row);
+                .child(ui::tabular(ui::text(13.5, LIGHT, ink::BODY)).child(entry.clock()))
+                .child(div().flex().w(px(24.)).justify_end().when(open, |d| {
+                    d.child(
+                        ui::icon("play", 19., white(ink::STRONG))
+                            .group_hover(group, |s| s.text_color(white(1.))),
+                    )
+                }));
+            inner = inner.child(entry.on(l, el, cx));
         }
         panes = panes.child(crate::glass::plate(22.).child(inner));
     }

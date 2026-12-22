@@ -170,15 +170,38 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
         cx,
     );
     let mut book = div().flex().flex_col().gap(px(28.)).px(px(28.));
-    let days = diary::days(home.worlds, home.shots);
+    let days = diary::days(l, home.worlds);
     if days.is_empty() {
         book = book.child(diary::blank());
     }
-    for (n, day) in days.into_iter().take(12).enumerate() {
+    for (n, day) in days.iter().enumerate() {
         let mut stuck = div().flex().flex_wrap().gap(px(14.));
-        for (k, w) in day.worlds.iter().enumerate() {
+        for (k, entry) in day.entries.iter().enumerate() {
+            // The last thing played has its button filled.
+            let first = (n, k) == (0, 0);
+            let open = entry.open(l);
+            let resume = div()
+                .flex()
+                .items_center()
+                .h(px(36.))
+                .px(px(17.))
+                .rounded_full()
+                .bg(if first {
+                    accent()
+                } else {
+                    accent().opacity(0.14)
+                })
+                .child(
+                    ui::text(14., SEMI, 1.)
+                        .text_color(if first {
+                            ui::color(ui::look().on_accent)
+                        } else {
+                            accent_text()
+                        })
+                        .child(tr("Resume")),
+                );
             let el = div()
-                .id(SharedString::from(format!("scrap-world-{n}-{k}")))
+                .id(SharedString::from(format!("scrap-entry-{n}-{k}")))
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -187,53 +210,37 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                 .p(px(16.))
                 .rounded(px(24.))
                 .bg(gpui::white())
-                .hover(|s| s.bg(gpui::white().opacity(0.8)))
+                .when(open, |d| d.hover(|s| s.bg(gpui::white().opacity(0.8))))
                 .child(
                     div()
                         .flex()
                         .items_start()
                         .justify_between()
-                        .child(l.world_picture(w, 84., 84.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .h(px(34.))
-                                .px(px(16.))
-                                .rounded_full()
-                                .bg(accent().opacity(0.14))
-                                .child(
-                                    ui::text(14., SEMI, 1.)
-                                        .text_color(accent_text())
-                                        .child(tr("Continue")),
-                                ),
-                        ),
+                        .child(entry.picture(l, 92.))
+                        .when(open, |d| d.child(resume)),
                 )
                 .child(
                     div()
-                        .child(title(21., 1.25).truncate().child(w.name.clone()))
-                        .child(ui::text(14., LIGHT, ink::STRONG).truncate().child(format!(
-                            "{} · {}",
-                            tr(w.mode),
-                            megabytes(w.size)
-                        ))),
+                        .child(title(21., 1.25).truncate().child(entry.name()))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    ui::tabular(ui::text(14., LIGHT, ink::STRONG))
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(entry.line(l)),
+                                )
+                                .child(
+                                    ui::tabular(ui::text(14., LIGHT, ink::BODY))
+                                        .flex_none()
+                                        .child(entry.clock()),
+                                ),
+                        ),
                 );
-            stuck = stuck.child(l.on_world(el, w, cx));
-        }
-        for shot in day.shots.iter().take(4) {
-            // A print, with its white edge.
-            stuck = stuck.child(diary::photo(
-                l,
-                shot,
-                |d| {
-                    d.w(px(286.))
-                        .h(px(196.))
-                        .p(px(8.))
-                        .rounded(px(24.))
-                        .bg(gpui::white())
-                },
-                cx,
-            ));
+            stuck = stuck.child(entry.on(l, el, cx));
         }
         book = book.child(
             div()

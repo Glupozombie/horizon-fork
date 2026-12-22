@@ -6,6 +6,7 @@
 use super::*;
 use chrono::NaiveDate;
 use horizon_launcher::browser::Kind as Find;
+use std::time::SystemTime;
 
 /// Where a press leads.
 #[derive(Clone, Copy, PartialEq)]
@@ -68,8 +69,8 @@ pub(super) fn rows(l: &mut Launcher, cx: &mut Context<Launcher>) -> Vec<Row> {
     let open = section(l);
     let diary = l.shown_page() == Page::Play && open.is_none();
     let mut rows = vec![Row {
-        name: tr("Journal"),
-        icon: "book",
+        name: tr("Resume"),
+        icon: "clock",
         count: None,
         lit: diary,
         to: To::Tab(HomeTab::Overview),
@@ -313,34 +314,181 @@ pub(super) fn foot(l: &mut Launcher, cx: &mut Context<Launcher>) -> Div {
         .child(tools)
 }
 
-/// What a day left: the worlds last played on it and its screenshots, by their place in the list.
+/// A world the player left off in, or a server they were in.
+enum Left {
+    World(World),
+    Server(Server, Option<Arc<Image>>),
+}
+
+pub(super) struct Entry {
+    at: SystemTime,
+    left: Left,
+}
+
+impl Entry {
+    pub fn name(&self) -> String {
+        match &self.left {
+            Left::World(w) => w.name.clone(),
+            Left::Server(s, _) => s.name.clone(),
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match &self.left {
+            Left::World(_) => tr("Singleplayer"),
+            Left::Server(..) => tr("Multiplayer"),
+        }
+    }
+
+    /// A world's mode, or how many play on the server; None before it answered.
+    pub fn state(&self, l: &Launcher) -> Option<String> {
+        match &self.left {
+            Left::World(w) => Some(tr(w.mode).into()),
+            Left::Server(s, _) => (l.multiplayer.reach.get(&s.ip))
+                .filter(|reach| **reach != Reach::Asking)
+                .map(|_| l.server_state(s).1),
+        }
+    }
+
+    /// "Singleplayer · Survival", "Multiplayer · 42 / 200".
+    pub fn line(&self, l: &Launcher) -> String {
+        match self.state(l) {
+            Some(state) => format!("{} · {state}", self.kind()),
+            None => self.kind().into(),
+        }
+    }
+
+    /// The version a world was last in.
+    pub fn version(&self) -> String {
+        match &self.left {
+            Left::World(w) => w.version.clone().unwrap_or_default(),
+            Left::Server(..) => String::new(),
+        }
+    }
+
+    /// The time of its day it was opened last.
+    pub fn clock(&self) -> String {
+        chrono::DateTime::<chrono::Local>::from(self.at)
+            .format("%H:%M")
+            .to_string()
+    }
+
+    /// Whether a press goes back into it: a server that didn't answer has nowhere to go.
+    pub fn open(&self, l: &Launcher) -> bool {
+        match &self.left {
+            Left::World(_) => l.can_start_selected(),
+            Left::Server(s, _) => {
+                l.can_join_selected() && l.multiplayer.reach.get(&s.ip) != Some(&Reach::Offline)
+            }
+        }
+    }
+
+    pub fn picture(&self, l: &Launcher, side: f32) -> AnyElement {
+        match &self.left {
+            Left::World(w) => l.world_picture(w, side, side),
+            Left::Server(_, icon) => {
+                let round = px(design::r(radius::CONTROL));
+                let frame = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(side))
+                    .rounded(round);
+                match icon {
+                    Some(icon) => frame.child(img(icon.clone()).size_full().rounded(round)),
+                    None => frame.bg(accent().opacity(0.18)).child(ui::icon(
+                        "user-multiple-02",
+                        side * 0.46,
+                        accent_text(),
+                    )),
+                }
+                .into_any_element()
+            }
+        }
+    }
+
+    /// A press goes back into the world, or joins the server again.
+    pub fn on(&self, l: &Launcher, el: Stateful<Div>, cx: &mut Context<Launcher>) -> Stateful<Div> {
+        match &self.left {
+            Left::World(w) => l.on_world(el, w, cx),
+            Left::Server(s, _) => l.on_server(el, s, cx),
+        }
+    }
+}
+
+/// What was played on a day, the last first.
 pub(super) struct Day {
     pub date: NaiveDate,
-    pub worlds: Vec<World>,
-    pub shots: Vec<(usize, Shot)>,
+    pub entries: Vec<Entry>,
 }
 
-fn date_of(t: std::time::SystemTime) -> NaiveDate {
-    chrono::DateTime::<chrono::Local>::from(t).date_naive()
+/// How many worlds and servers there are to resume: the rest are in their own lists.
+const RECENT: usize = 24;
+
+/// The worlds and the servers by the day they were last played, the newest first. A server no
+/// longer listed, or joined by its address, goes by that.
+pub(super) fn days(l: &Launcher, worlds: Vec<World>) -> Vec<Day> {
+    use horizon_launcher::server_list::same_address;
+    let mut entries: Vec<Entry> = (worlds.into_iter())
+        .map(|w| Entry {
+            at: w.last_played,
+            left: Left::World(w),
+        })
+        .collect();
+    let mut seen: Vec<String> = Vec::new();
+    for joined in &l.multiplayer.joined {
+        // The official server moved: a join of an old address is one of it.
+        let moved = (l.links.official_server_previous.iter()).any(|a| same_address(a, &joined.ip));
+        let ip = if moved {
+            &l.links.official_server
+        } else {
+            &joined.ip
+        };
+        if seen.iter().any(|s| same_address(s, ip)) {
+            continue;
+        }
+        seen.push(ip.clone());
+        let listed = (l.multiplayer.list.iter()).find(|(s, _)| same_address(&s.ip, ip));
+        let (server, icon) = match listed {
+            Some((s, icon)) => (s.clone(), icon.clone()),
+            // A world opened to this computer, gone with its game.
+            None if is_local(ip) => continue,
+            None => (
+                Server {
+                    name: ip.clone(),
+                    ip: ip.clone(),
+                    icon: None,
+                },
+                None,
+            ),
+        };
+        entries.push(Entry {
+            at: joined.at,
+            left: Left::Server(server, icon),
+        });
+    }
+    entries.sort_by_key(|e| std::cmp::Reverse(e.at));
+    entries.truncate(RECENT);
+    let mut days: Vec<Day> = Vec::new();
+    for entry in entries {
+        let date = chrono::DateTime::<chrono::Local>::from(entry.at).date_naive();
+        match days.last_mut().filter(|d| d.date == date) {
+            Some(day) => day.entries.push(entry),
+            None => days.push(Day {
+                date,
+                entries: vec![entry],
+            }),
+        }
+    }
+    days
 }
 
-/// The newest day first.
-pub(super) fn days(worlds: Vec<World>, shots: Vec<Shot>) -> Vec<Day> {
-    let mut days: std::collections::BTreeMap<NaiveDate, Day> = Default::default();
-    let mut day = |date: NaiveDate, put: &mut dyn FnMut(&mut Day)| {
-        put(days.entry(date).or_insert_with(|| Day {
-            date,
-            worlds: Vec::new(),
-            shots: Vec::new(),
-        }))
-    };
-    for w in worlds {
-        day(date_of(w.last_played), &mut |d| d.worlds.push(w.clone()));
-    }
-    for (i, s) in shots.into_iter().enumerate() {
-        day(date_of(s.taken), &mut |d| d.shots.push((i, s.clone())));
-    }
-    days.into_values().rev().collect()
+fn is_local(ip: &str) -> bool {
+    ip == "localhost"
+        || ip.starts_with("localhost:")
+        || ip.starts_with("127.")
+        || ip.contains("::1")
 }
 
 pub(super) fn day_name(day: NaiveDate) -> String {
@@ -352,26 +500,11 @@ pub(super) fn day_name(day: NaiveDate) -> String {
     }
 }
 
-/// A new instance's diary, before anything was played.
+/// A new instance's Resume, before anything was played.
 pub(super) fn blank() -> Div {
-    ui::text(16., LIGHT, ink::STRONG)
-        .child(tr("Your worlds and screenshots appear here, day by day."))
-}
-
-/// A screenshot in a frame that opens it.
-pub(super) fn photo(
-    l: &mut Launcher,
-    (i, shot): &(usize, Shot),
-    frame: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
-    cx: &mut Context<Launcher>,
-) -> Stateful<Div> {
-    let picture = l.shot_picture(&shot.path, cx);
-    let el = div()
-        .id(SharedString::from(format!("diary-shot-{i}")))
-        .overflow_hidden()
-        .hover(|s| s.opacity(0.88))
-        .child(picture);
-    l.on_shot(frame(el), *i, cx)
+    ui::text(16., LIGHT, ink::STRONG).child(tr(
+        "The worlds you play and the servers you join appear here.",
+    ))
 }
 
 #[cfg(test)]
