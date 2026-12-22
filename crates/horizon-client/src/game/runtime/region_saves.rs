@@ -427,9 +427,18 @@ impl Game<'_> {
     /// mods hear of their leave, each one's menu closes and they are saved), each is sent away as the server's
     /// own are, and its part of the level is written with its chunks on disk. A region the watchdog let go writes
     /// nothing.
+    #[cfg(test)]
     pub(super) fn stop_region(&mut self) -> Result<()> {
+        let autosave_err = self.stop_region_players();
+        self.stop_region_level(autosave_err)
+    }
+
+    /// The first half of `stop_region`, on the server's thread, one region after another: its players
+    /// leave, are saved and sent away, and the parcels on their way are taken in. Returns the failure of a player's
+    /// autosave, for [`Self::stop_region_level`] to report.
+    pub(super) fn stop_region_players(&mut self) -> Option<Box<dyn std::error::Error>> {
         if !self.region_write_allowed() {
-            return Ok(());
+            return None;
         }
         // Seed the shutdown player-save ledger so `save_leaving_guests` retries failed writes once
         // and records any remaining `StopSave::Failed` entries for the server's stop summary.
@@ -459,6 +468,18 @@ impl Game<'_> {
         // Force-adopt every queued, held, and waiting parcel before the terminal write so no
         // crossed entity is left stranded outside the entity lists.
         self.adopt_parcels_for_terminal_write();
+        autosave_err
+    }
+
+    /// The second half of `stop_region`: its part of the level is written, with its chunks on disk. It
+    /// touches nothing of another region's, so regions run it side by side, as they do their own saves.
+    pub(super) fn stop_region_level(
+        &mut self,
+        autosave_err: Option<Box<dyn std::error::Error>>,
+    ) -> Result<()> {
+        if !self.region_write_allowed() {
+            return Ok(());
+        }
         let mut save_err = None;
         if let Err(e) = self.save_level_pass_inner(true, true, true, true, true) {
             if is_region_abandoned_err(&*e) || !self.region_write_allowed() {

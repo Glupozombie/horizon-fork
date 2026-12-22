@@ -663,14 +663,14 @@ impl Game<'_> {
 
 /// RAII guard for the worker thread's `api_values::block_state` index and `change_cause::active`
 /// flag. Restores the thread's previous values on exit so pool threads and tests never leak TLS.
-struct BlockStateScope {
+pub(super) struct BlockStateScope {
     prev_index: Option<Arc<crate::game::api_values::block_state::Index>>,
     prev_cause_active: bool,
     installed: *const crate::game::api_values::block_state::Index,
 }
 
 impl BlockStateScope {
-    fn enter() -> Self {
+    pub(super) fn enter() -> Self {
         let prev_index = crate::game::api_values::block_state::current().ok();
         let installed = prev_index.as_ref().map_or(std::ptr::null(), Arc::as_ptr);
         let prev_cause_active = horizon_world::level::change_cause::active();
@@ -684,7 +684,7 @@ impl BlockStateScope {
     /// Ensures the worker thread's `block_state` TLS matches `registry`'s `WorkerResources`
     /// index, doing zero allocations on steady-state ticks when the `Arc<Index>` pointer is
     /// unchanged.
-    fn sync(&mut self, registry: &horizon_world::registry::BlockRegistry) {
+    pub(super) fn sync(&mut self, registry: &horizon_world::registry::BlockRegistry) {
         if let Ok(worker) = crate::game::native_worldgen::WorkerResources::get(registry) {
             let ptr = Arc::as_ptr(&worker.index);
             if self.installed != ptr {

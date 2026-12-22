@@ -483,6 +483,69 @@ pub(super) struct RegionState {
     pub(super) dim_borders: FxHashMap<Dim, horizon_client::worldborder::WorldBorder>,
 }
 
+/// A parked region's game at the stop: its place in the set, and the failure of a player's autosave.
+type StoppingRegion = (usize, Box<Game<'static>>, Option<String>);
+
+/// [`StoppingRegion`] once its part of the level is written, or has panicked.
+type StoppedRegion = (
+    usize,
+    Box<Game<'static>>,
+    std::thread::Result<std::result::Result<(), String>>,
+);
+
+/// [`Game::stop_region_level`] for every parked region, as many at a time as the machine has cores, on threads set
+/// up as a region's own for its ticks and saves (region_cell.rs). Returns the games in the order given.
+fn stop_region_levels(games: Vec<StoppingRegion>) -> Vec<StoppedRegion> {
+    let total = games.len();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(total);
+    let queue = Arc::new(std::sync::Mutex::new(games.into_iter()));
+    let (done, stopped) = std::sync::mpsc::channel::<StoppedRegion>();
+    let work = move |queue: &std::sync::Mutex<std::vec::IntoIter<StoppingRegion>>,
+                     done: &std::sync::mpsc::Sender<StoppedRegion>| {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut block_states = super::region_cell::BlockStateScope::enter();
+        loop {
+            let next = queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .next();
+            let Some((k, mut w, autosave_err)) = next else {
+                return;
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                block_states.sync(w.pack.assets.registry);
+                Game::sync_block_change_causes();
+                let _passes = w.regions.pass_owner.scope();
+                w.stop_region_level(autosave_err.map(Into::into))
+                    .map_err(|e| e.to_string())
+            }));
+            let _ = done.send((k, w, result));
+        }
+    };
+    for _ in 0..workers {
+        let (queue, done) = (Arc::clone(&queue), done.clone());
+        if !super::region_pool::run(move || work(&queue, &done)) {
+            break;
+        }
+    }
+    // Whatever no thread could be started for is written here.
+    let left = !queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_slice()
+        .is_empty();
+    if left && Arc::strong_count(&queue) == 1 {
+        work(&queue, &done);
+    }
+    drop(done);
+    let mut stopped: Vec<StoppedRegion> = stopped.iter().collect();
+    debug_assert_eq!(stopped.len(), total);
+    stopped.sort_unstable_by_key(|(k, ..)| *k);
+    stopped
+}
+
 /// Drop a `Send + 'static` value (such as a retired `Streaming` whose `Registration::drop` waits
 /// for in-flight generation jobs, or an excess spare `Game`) on a single background reaper thread
 /// so the server tick thread never blocks on teardown.
@@ -3071,22 +3134,36 @@ impl Game<'_> {
                 self.regions.resident.insert(dim, set);
                 continue;
             }
-            for slot in &mut set.games {
-                if let Some(w) = slot.game.as_deref_mut() {
-                    for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
-                        self.give_arrivals(parcel);
-                    }
-                    let stop_res = w.stop_region();
-                    if let Some(region_stop_players) = w.stop_players.take() {
-                        self.stop_players
-                            .get_or_insert_default()
-                            .extend(region_stop_players);
-                    }
-                    if let Err(e) = stop_res {
+            let mut games = Vec::with_capacity(set.games.len());
+            for (k, slot) in set.games.iter_mut().enumerate() {
+                slot.stopped = true;
+                let Some(mut w) = slot.game.take() else {
+                    continue;
+                };
+                for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
+                    self.give_arrivals(parcel);
+                }
+                let autosave_err = w.stop_region_players().map(|e| e.to_string());
+                games.push((k, w, autosave_err));
+            }
+            let mut panicked = None;
+            for (k, mut w, result) in stop_region_levels(games) {
+                if let Some(region_stop_players) = w.stop_players.take() {
+                    self.stop_players
+                        .get_or_insert_default()
+                        .extend(region_stop_players);
+                }
+                set.games[k].game = Some(w);
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
                         log::error!("regions: stop_region failed in {}: {e}", dim.id());
                     }
+                    Err(payload) => panicked = panicked.or(Some(payload)),
                 }
-                slot.stopped = true;
+            }
+            if let Some(payload) = panicked {
+                std::panic::resume_unwind(payload);
             }
             self.regions.resident.insert(dim, set);
             self.take_in_level_owned();

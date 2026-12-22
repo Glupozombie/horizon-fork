@@ -2669,6 +2669,14 @@ impl Game<'_> {
         let (mut chunks, mut written_ids) = self.entity_chunks_with_ids(&keys, false);
         self.end_save_index(indexed);
         let mut limbo_read_failures: Vec<(i32, i32)> = Vec::new();
+        // Regions stop side by side, and two may hold entities of one unloaded chunk: the read, the merge and
+        // the write of it are one step, so the second reads what the first wrote.
+        static UNHELD_MERGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _merge = (!extra_unheld.is_empty()).then(|| {
+            UNHELD_MERGE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         if !extra_unheld.is_empty() {
             // Never delete or clobber existing on-disk entities in chunks that were not loaded in
             // `world.chunks`: drop empty unheld chunks, and merge non-duplicate existing on-disk
