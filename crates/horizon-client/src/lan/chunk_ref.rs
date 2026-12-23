@@ -289,6 +289,20 @@ impl Server {
         Some((hash, tags))
     }
 
+    /// Whether [`Self::reference`] has a hash `holds` has for the column as it is.
+    pub(super) fn has_reference(
+        &self,
+        level: &str,
+        chunk: &Chunk,
+        around: SectionMask,
+        holds: &Holds,
+    ) -> bool {
+        self.world.get().is_some_and(|&(_, key)| {
+            self.known(level, chunk, around, key, |hash| holds.has(hash))
+                .is_some()
+        })
+    }
+
     /// The reference to send for a column `holds` has, without encoding it: none when its hash is
     /// not known or the client does not hold it.
     pub(super) fn reference(
@@ -361,7 +375,7 @@ impl Server {
     }
 }
 
-fn payload(message: &Message) -> Vec<u8> {
+pub(super) fn payload(message: &Message) -> Vec<u8> {
     play::Clientbound::CustomPayload(CustomPayload {
         channel: chunk_ref::CHANNEL.into(),
         data: chunk_ref::encode(message),

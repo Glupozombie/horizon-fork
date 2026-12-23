@@ -2341,9 +2341,9 @@ fn receive_play(
                 payload,
                 *packet,
             ),
-            crate::chunk_ref_net::Ingress::Miss(miss) => {
+            crate::chunk_ref_net::Ingress::Reply(reply) => {
                 if let Some(w) = shared_writer.lock().unwrap().as_mut() {
-                    let _ = w.send(&miss.encode());
+                    let _ = w.send(&reply.encode());
                 }
                 (id, payload, packet)
             }

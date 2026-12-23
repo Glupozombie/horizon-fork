@@ -13,6 +13,10 @@
 //! stands for a chunk the client holds: the list is sent again, as block entity tags are live.
 //! A client that lost the entry answers [`miss`] and is sent the full chunk.
 //!
+//! References go outside chunk batches: they neither wait for the batch quota nor enter the
+//! client's estimate of what a full chunk costs it. [`Message::Sync`] follows each run of them and
+//! the client sends it back once it has taken them, which bounds how many are in flight.
+//!
 //! The hash is opaque to the client: the server's own, over the packet's payload without the list. Every position is in the payload,
 //! after the packet id.
 
@@ -24,7 +28,7 @@ use crate::{
 use std::ops::Range;
 
 pub const CHANNEL: &str = "horizon:chunk_cache";
-pub const REVISION: u8 = 1;
+pub const REVISION: u8 = 2;
 /// The most hashes a client answers with: a configuration payload is at most 32 767 bytes.
 pub const MAX_HELD: usize = 4000;
 /// A block entity list larger than this is not worth a reference.
@@ -35,6 +39,7 @@ const ANSWER: u8 = 1;
 const STORE: u8 = 2;
 const REFERENCE: u8 = 3;
 const MISS: u8 = 4;
+const SYNC: u8 = 5;
 
 pub fn query(world: u64) -> Vec<u8> {
     let mut w = Writer::new();
@@ -99,6 +104,8 @@ pub enum Message {
     Reference(Chunk, Vec<u8>),
     /// Serverbound: the client does not hold the chunk a reference named.
     Miss(Chunk),
+    /// Clientbound: this many references came since the last one. Serverbound: they are taken.
+    Sync(u32),
 }
 
 pub fn encode(message: &Message) -> Vec<u8> {
@@ -107,6 +114,11 @@ pub fn encode(message: &Message) -> Vec<u8> {
         Message::Store(chunk, _) => (STORE, chunk),
         Message::Reference(chunk, _) => (REFERENCE, chunk),
         Message::Miss(chunk) => (MISS, chunk),
+        Message::Sync(count) => {
+            w.u8(SYNC);
+            w.varint(*count as i32);
+            return w.data;
+        }
     };
     w.u8(kind);
     w.i32(chunk.x);
@@ -118,7 +130,7 @@ pub fn encode(message: &Message) -> Vec<u8> {
             w.varint(tags.len() as i32);
         }
         Message::Reference(_, tags) => w.byte_array(tags),
-        Message::Miss(_) => {}
+        Message::Miss(_) | Message::Sync(_) => {}
     }
     w.data
 }
@@ -126,6 +138,11 @@ pub fn encode(message: &Message) -> Vec<u8> {
 pub fn decode(data: &[u8]) -> Result<Message> {
     let mut r = Reader::new(data);
     let kind = r.u8()?;
+    if kind == SYNC {
+        let count = u32::try_from(r.varint()?).map_err(|_| Error::new("chunk cache: count"))?;
+        end(&r)?;
+        return Ok(Message::Sync(count));
+    }
     let chunk = Chunk {
         x: r.i32()?,
         z: r.i32()?,
@@ -208,6 +225,7 @@ mod tests {
             Message::Store(chunk, 40..41),
             Message::Reference(chunk, vec![0]),
             Message::Miss(chunk),
+            Message::Sync(64),
         ] {
             assert_eq!(decode(&encode(&message)).unwrap(), message);
         }

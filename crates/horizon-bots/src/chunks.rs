@@ -21,8 +21,8 @@ pub enum Play {
     Nothing,
     /// The chunk packet's payload a reference stands for.
     Chunk(Vec<u8>),
-    /// The answer to a reference to a chunk that isn't held.
-    Miss(cfg::CustomPayload),
+    /// What the server is to be told: a chunk that isn't held, or references taken.
+    Reply(cfg::CustomPayload),
 }
 
 impl Cache {
@@ -84,15 +84,8 @@ impl Cache {
                     let (at, stripped) = file.split_first_chunk::<4>()?;
                     chunk_ref::splice(stripped, u32::from_le_bytes(*at) as usize, &tags)
                 })
-                .map_or_else(
-                    || {
-                        Play::Miss(cfg::CustomPayload {
-                            channel: chunk_ref::CHANNEL.into(),
-                            data: chunk_ref::encode(&Message::Miss(chunk)),
-                        })
-                    },
-                    Play::Chunk,
-                ),
+                .map_or_else(|| reply(&Message::Miss(chunk)), Play::Chunk),
+            Ok(Message::Sync(count)) => reply(&Message::Sync(count)),
             _ => Play::Nothing,
         }
     }
@@ -113,4 +106,11 @@ impl Cache {
         .concat();
         super::lock(&self.kept).insert(chunk.hash, file);
     }
+}
+
+fn reply(message: &Message) -> Play {
+    Play::Reply(cfg::CustomPayload {
+        channel: chunk_ref::CHANNEL.into(),
+        data: chunk_ref::encode(message),
+    })
 }

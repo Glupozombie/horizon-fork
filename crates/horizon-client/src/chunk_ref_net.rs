@@ -71,8 +71,9 @@ pub enum Ingress {
     Pass,
     /// The game gets this chunk packet, payload and all, in its place.
     Chunk(Vec<u8>, Box<play::Clientbound>),
-    /// The chunk a reference named is not held: the server is to be told.
-    Miss(play::Serverbound),
+    /// The server is to be told: a reference named a chunk that isn't held, or the references
+    /// before a sync are taken.
+    Reply(play::Serverbound),
 }
 
 pub fn ingress(payload: &[u8], packet: &play::Clientbound) -> Ingress {
@@ -96,6 +97,13 @@ pub fn ingress(payload: &[u8], packet: &play::Clientbound) -> Ingress {
     }
 }
 
+fn reply(message: &Message) -> Ingress {
+    Ingress::Reply(play::Serverbound::CustomPayload(cfg::CustomPayload {
+        channel: chunk_ref::CHANNEL.into(),
+        data: chunk_ref::encode(message),
+    }))
+}
+
 impl State {
     fn message(&mut self, data: &[u8]) -> Ingress {
         match chunk_ref::decode(data) {
@@ -110,12 +118,10 @@ impl State {
                 }
                 None => {
                     MISSED.fetch_add(1, Relaxed);
-                    Ingress::Miss(play::Serverbound::CustomPayload(cfg::CustomPayload {
-                        channel: chunk_ref::CHANNEL.into(),
-                        data: chunk_ref::encode(&Message::Miss(chunk)),
-                    }))
+                    reply(&Message::Miss(chunk))
                 }
             },
+            Ok(Message::Sync(count)) => reply(&Message::Sync(count)),
             _ => {
                 log::warn!("[chunk-cache] unreadable message from the server");
                 Ingress::Pass

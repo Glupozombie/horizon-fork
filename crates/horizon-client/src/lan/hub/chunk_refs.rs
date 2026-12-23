@@ -10,6 +10,21 @@ use crate::{chunk::Chunk, lan::chunk_ref::Holds, section_mask::SectionMask, worl
 
 type Protos<'a> = &'a dyn Fn(i32, i32) -> Option<SectionMask>;
 
+/// References a player is sent in one tick at most, and how many it may not yet have taken: a
+/// client reads each from its disk, and no more than this wait in its queues.
+const REFS_PER_TICK: u32 = 64;
+const REFS_IN_FLIGHT: u32 = 256;
+
+/// The references the next tick may carry.
+pub(super) fn reference_budget(in_flight: u32) -> usize {
+    REFS_PER_TICK.min(REFS_IN_FLIGHT.saturating_sub(in_flight)) as usize
+}
+
+/// What follows a run of `count` references.
+pub(super) fn sync(count: u32) -> Vec<u8> {
+    crate::lan::chunk_ref::payload(&Message::Sync(count))
+}
+
 impl Hub {
     /// What the player's client holds, when it may be sent references: not under anti-xray
     /// rules, which make a body of its own, nor while a mod rules on chunk packets.
@@ -19,6 +34,21 @@ impl Hub {
         let ruled = crate::lan::outgoing_watch::any()
             && crate::lan::outgoing_watch::watched_body(&[ids::LEVEL_CHUNK_WITH_LIGHT as u8]);
         (!ruled && self.terrain_rules(g.conn).is_none()).then(|| holds.clone())
+    }
+
+    /// Whether the column would go as a reference.
+    pub(super) fn holds_reference(
+        &self,
+        chunk: &Chunk,
+        world: &World,
+        protos: Protos,
+        holds: &Holds,
+    ) -> bool {
+        let around = self.encoder.around(chunk, world, protos);
+        self.lan
+            .shared
+            .chunk_refs
+            .has_reference(&self.config.dimension, chunk, around, holds)
     }
 
     /// The reference in place of a column the client holds as it is now.
@@ -92,10 +122,18 @@ impl Hub {
             .collect()
     }
 
-    /// The client could not use a reference: the column is sent again, first.
-    pub(super) fn chunk_miss(&mut self, i: usize, data: &[u8]) {
-        let Ok(Message::Miss(miss)) = horizon_protocol::chunk_ref::decode(data) else {
-            return;
+    /// What the client says of the references: it has taken some, or could not use one, whose
+    /// column is then sent again, first.
+    pub(super) fn chunk_message(&mut self, i: usize, data: &[u8]) {
+        let miss = match horizon_protocol::chunk_ref::decode(data) {
+            Ok(Message::Miss(miss)) => miss,
+            Ok(Message::Sync(count)) => {
+                self.guests.update(i, |g| {
+                    g.refs_in_flight = g.refs_in_flight.saturating_sub(count);
+                });
+                return;
+            }
+            _ => return,
         };
         let Some(holds) = self.guests[i].sender.chunk_holds.clone() else {
             return;

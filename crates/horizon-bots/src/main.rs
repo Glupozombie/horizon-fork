@@ -1407,8 +1407,8 @@ fn read(
                             bot.referenced.fetch_add(1, Ordering::Relaxed);
                             (id, body) = (cb::LEVEL_CHUNK_WITH_LIGHT, chunk);
                         }
-                        chunks::Play::Miss(miss) => {
-                            let _ = send(play::Serverbound::CustomPayload(miss).encode());
+                        chunks::Play::Reply(reply) => {
+                            let _ = send(play::Serverbound::CustomPayload(reply).encode());
                         }
                     }
                 }

@@ -161,8 +161,10 @@ impl Drop for Resources {
     }
 }
 
-/// Join, and take every chunk of the view as the game would be handed it.
-fn join(host: &mut Host, data: &Arc<ItemData>) -> BTreeMap<(i32, i32), Vec<u8>> {
+/// Join, and take every chunk of the view as the game would be handed it. `batched` counts the
+/// chunks that came in chunk batches, which are the ones paced by the client's rate.
+fn join(host: &mut Host, data: &Arc<ItemData>, batched: &mut u64) -> BTreeMap<(i32, i32), Vec<u8>> {
+    *batched = 0;
     let mut session = Session::connect(
         &format!("127.0.0.1:{}", host.port()),
         "Alex",
@@ -204,7 +206,8 @@ fn join(host: &mut Host, data: &Arc<ItemData>) -> BTreeMap<(i32, i32), Vec<u8>> 
                         }));
                         session.send(S::PlayerLoaded(Empty));
                     }
-                    C::ChunkBatchFinished(_) => {
+                    C::ChunkBatchFinished(p) => {
+                        *batched += p.size as u64;
                         session.send(S::ChunkBatchReceived(play::ChunkBatchReceived {
                             chunks_per_tick: 64.0,
                         }));
@@ -250,13 +253,16 @@ fn a_rejoin_takes_references_and_ends_with_the_same_chunks() {
     let cache = std::env::current_dir().unwrap().join("chunk-cache");
     let _ = std::fs::remove_dir_all(&cache);
     let mut host = Host::start();
-    let first = join(&mut host, &data);
+    let mut batched = 0;
+    let first = join(&mut host, &data, &mut batched);
     let columns = first.len() as u64;
     assert!(columns >= 49, "{columns}");
-    assert_eq!(taken(), (0, 0));
+    assert_eq!((taken(), batched), ((0, 0), first.len() as u64));
     assert_eq!(cached_files(&cache).len() as u64, columns);
 
-    let again = join(&mut host, &data);
+    let again = join(&mut host, &data, &mut batched);
+    // References go outside the batches.
+    assert_eq!(batched, 0);
     assert_eq!(taken(), (columns, 0));
     assert_eq!(again, first);
 
@@ -264,7 +270,8 @@ fn a_rejoin_takes_references_and_ends_with_the_same_chunks() {
     host.world
         .set(2, MIN_Y + 8, 2, BlockStateId(STONE))
         .unwrap();
-    let changed = join(&mut host, &data);
+    let changed = join(&mut host, &data, &mut batched);
+    assert_eq!(batched, 1);
     assert_eq!(taken(), (2 * columns - 1, 0));
     assert_ne!(changed[&(0, 0)], first[&(0, 0)]);
 
@@ -272,13 +279,13 @@ fn a_rejoin_takes_references_and_ends_with_the_same_chunks() {
     for file in cached_files(&cache) {
         std::fs::write(file, b"damaged").unwrap();
     }
-    let mended = join(&mut host, &data);
+    let mended = join(&mut host, &data, &mut batched);
     assert_eq!(taken().0, 2 * columns - 1);
     assert_eq!(taken().1, columns);
     assert_eq!(mended, changed);
 
     // And they are what a client with nothing cached is sent.
     std::fs::remove_dir_all(&cache).unwrap();
-    assert_eq!(join(&mut host, &data), changed);
+    assert_eq!(join(&mut host, &data, &mut batched), changed);
     let _ = std::fs::remove_dir_all(&cache);
 }

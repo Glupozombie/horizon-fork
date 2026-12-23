@@ -954,6 +954,8 @@ enum Column<'w> {
 
 /// A body in a batch: a column of `Columns`, or one read from the save.
 enum Body {
+    /// A chunk reference, which goes outside the batch.
+    Ref(Arc<[u8]>),
     Level(usize),
     Saved(Arc<[u8]>),
 }
@@ -4259,7 +4261,7 @@ impl Hub {
                                 match holds.as_deref().and_then(|holds| {
                                     self.chunk_reference(chunk, world, &protos, holds)
                                 }) {
-                                    Some(body) => Body::Saved(body.into()),
+                                    Some(body) => Body::Ref(body.into()),
                                     None => {
                                         let j = columns.add(chunk);
                                         if let Some(holds) = &holds {
@@ -4380,7 +4382,21 @@ impl Hub {
             let overlays = self.terrain_overlays(g.conn, world, keys);
             let protected = self.terrain_protected(g.conn, &g.dimension);
             let batch = self.tag_chunks(i, batch, chunks, &hashes, world, &protos);
+            let (refs, batch): (Vec<_>, Vec<_>) = batch
+                .into_iter()
+                .partition(|(_, body)| matches!(body, Body::Ref(_)));
             self.guests.update(i, |g| {
+                if !refs.is_empty() {
+                    let count = refs.len() as u32;
+                    g.refs_in_flight += count;
+                    g.sender
+                        .send_many(refs.into_iter().filter_map(|(_, body)| match body {
+                            Body::Ref(body) => Some(super::Body::Shared(body)),
+                            _ => None,
+                        }));
+                    g.sender
+                        .send_many([super::Body::Owned(chunk_refs::sync(count))]);
+                }
                 let size = batch.len();
                 // The single-player window shares the sections it is sent (handoff.rs).
                 let memory = g.address == super::conn::MEMORY_ADDRESS;
@@ -4407,7 +4423,7 @@ impl Hub {
                                         super::Body::Run(run) => super::Body::Run(run.clone()),
                                     }
                                 }
-                                Body::Saved(body) => super::Body::Shared(body),
+                                Body::Ref(body) | Body::Saved(body) => super::Body::Shared(body),
                             }])
                         }));
                     g.send(&C::ChunkBatchFinished(play::ChunkBatchFinished {
@@ -4568,21 +4584,30 @@ impl Hub {
         } else {
             MAX_CHUNKS_PER_TICK
         };
-        let budget = self.guests.update(i, |g| {
+        // A client that holds chunks of this world: references to them go beside the batches.
+        let cached = self.chunk_holds(i).filter(|holds| !holds.is_empty());
+        let (budget, refs) = self.guests.update(i, |g| {
             // The first ticks after a placement send no chunks, keeping the packet order a
             // vanilla client is compared against. A Horizon client over a socket needs none of
             // that; the memory connection's one full batch waits for more columns to be ready.
             let holds = !g.is_horizon() || g.address == super::conn::MEMORY_ADDRESS;
-            if holds && self.ticks <= g.placed_at + 1 || g.unacknowledged >= g.max_unacknowledged {
+            if holds && self.ticks <= g.placed_at + 1 {
                 return None;
             }
             let pace_cap = chunk_pacing_cap(g)?;
-            let rate = g.chunks_per_tick.min(most);
-            g.batch_quota = (g.batch_quota + rate).min(rate.max(1.0));
-            if g.batch_quota < 1.0 || (g.chunk_queue.is_empty() && g.far_queue.is_empty()) {
+            let mut budget = 0;
+            if g.unacknowledged < g.max_unacknowledged {
+                let rate = g.chunks_per_tick.min(most);
+                g.batch_quota = (g.batch_quota + rate).min(rate.max(1.0));
+                budget = (g.batch_quota.max(0.0).floor() as usize).min(pace_cap);
+            }
+            let refs = cached
+                .as_ref()
+                .map_or(0, |_| chunk_refs::reference_budget(g.refs_in_flight));
+            if budget + refs == 0 || (g.chunk_queue.is_empty() && g.far_queue.is_empty()) {
                 return None;
             }
-            Some((g.batch_quota.floor() as usize).min(pace_cap))
+            Some((budget, refs))
         })?;
         let g = &self.guests[i];
         // The integrated server's own player, still on the loading screen.
@@ -4622,6 +4647,8 @@ impl Hub {
                     .is_some()
             })
         };
+        // Nearest first: a full chunk or a reference past its budget ends the run.
+        let (mut full_left, mut refs_left) = (near_take, refs);
         let near: Vec<_> = g
             .chunk_queue
             .iter()
@@ -4634,19 +4661,31 @@ impl Hub {
                 usize::MAX
             })
             .filter(|(_, c)| terrain_ready(c))
-            .take(near_take)
+            .take(near_take.saturating_add(refs))
+            .take_while(|(_, c)| {
+                let held = cached
+                    .as_deref()
+                    .is_some_and(|holds| self.holds_reference(c, world, &protos, holds));
+                let left = if held { &mut refs_left } else { &mut full_left };
+                let fits = *left > 0;
+                *left = left.saturating_sub(1);
+                fits
+            })
             .collect();
         let mut far = Vec::new();
         let mut cursor = g.far_cursor;
         let mut retry = None;
-        if let (Some(ring), Some((cx, cz))) = (self.far.as_mut(), g.center) {
+        if budget > 0
+            && let (Some(ring), Some((cx, cz))) = (self.far.as_mut(), g.center)
+        {
             // What the view left of the vanilla quota. A first-view burst can take more than that.
-            let mut left = budget.saturating_sub(near.len());
+            let near_full = near_take - full_left;
+            let mut left = budget.saturating_sub(near_full);
             let len = g.far_queue.len();
             ring.serve(g.conn);
             // The columns not sent yet that the next batches need are looked for, unless the view
             // filled this one.
-            let window = ring.window(if near.len() < budget { budget } else { 0 });
+            let window = ring.window(if near_full < budget { budget } else { 0 });
             let looks = super::far::LOOKS.max(2 * window);
             let mut pending = 0;
             // Walk from the first waiting column, including reads that could not join
@@ -6285,7 +6324,7 @@ impl Hub {
                         .update(i, |g| g.acknowledge_player_displacement(&p.data));
                 }
                 S::CustomPayload(p) if p.channel == horizon_protocol::chunk_ref::CHANNEL => {
-                    self.chunk_miss(i, &p.data);
+                    self.chunk_message(i, &p.data);
                 }
                 S::CustomPayload(p)
                     if p.channel == horizon_protocol::passage_sync::CROSS_CHANNEL =>
