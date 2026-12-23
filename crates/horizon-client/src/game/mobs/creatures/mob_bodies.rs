@@ -217,6 +217,11 @@ impl Game<'_> {
             });
             visits.push((mob.id, visit, body));
         }
+        // Too few to share: each is posed where it is drawn.
+        if bodies.len() < skin_batch::MIN_BODIES {
+            bodies.clear();
+            visits.iter_mut().for_each(|(.., body)| *body = None);
+        }
         // A pack's `core/item` draws only quads posed on the CPU.
         let items = (!self.gui.atlas.core_models().item
             && bodies.iter().any(|b| b.held))

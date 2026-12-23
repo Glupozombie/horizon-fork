@@ -85,8 +85,7 @@ pub fn pose(
 ) -> Bodies {
     let spare = Mutex::new(SPARE.take());
     let mut chunks = Vec::new();
-    let share = bodies.len() >= MIN_BODIES;
-    crate::par::extend_frame(bodies, share, &mut chunks, |part, done| {
+    crate::par::extend_frame(bodies, true, &mut chunks, |part, done| {
         let mut chunk: Chunk = spare
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
