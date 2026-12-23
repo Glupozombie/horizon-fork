@@ -132,7 +132,7 @@ A full opaque cube means `RenderShape::Model`, `can_occlude`, `solid_render` and
 
 ## Simple distant chunks
 
-**Simple Distant Chunks** (General, under Far Detail; Off, 16, 24, 32 or 48 chunks, off by default) meshes full chunks past that distance with less detail. It is stored as `simpleDistantChunks` in `horizon-graphics.txt`, and no preset changes it. It changes only section meshes, not far terrain.
+**Simple Distant Chunks** (General, under Far Detail; Off, 16, 24, 32 or 48 chunks, off by default) meshes full chunks past that distance with less detail. It is stored as `simpleDistantChunks` in `horizon-graphics.txt`, and no preset changes it. It changes only the section meshes of the level the player is in, not far terrain or another level seen through a mod's portal.
 
 - Small plants are left out: short and tall grass, ferns, flowers, bushes, saplings, mushrooms, and nether roots, sprouts and fungi. Crops, stems, sugar cane, bamboo, vines, kelp, tall flowers, petals, leaf litter and anything with light, fluid or a block entity stay.
 - Leaves draw solid, as with Cutout Leaves off.

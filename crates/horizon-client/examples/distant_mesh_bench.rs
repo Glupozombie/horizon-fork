@@ -24,7 +24,7 @@ use horizon_client::{
     vanillagen::{TerrainResources, VanillaTerrain},
     world::World,
 };
-use horizon_core::biome::BiomeZoom;
+use horizon_core::biome::{BiomeZoom, obfuscate_seed};
 use horizon_world::native_load_context::DataLoadOrigin;
 use horizon_world::registry::BlockStateId;
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -167,7 +167,7 @@ fn main() -> Result<(), Error> {
             tables: &context.tables,
             biomes: &biomes,
             visibility: visibility.clone(),
-            zoom: BiomeZoom::new(seed),
+            zoom: BiomeZoom::new(obfuscate_seed(seed)),
             blend_radius: 2,
             smooth_lighting: true,
             cutout_leaves: true,
@@ -207,7 +207,7 @@ fn main() -> Result<(), Error> {
                         mesh = mesher.mesh_reusing(&region, sy as i32, mesh, &mut scratch);
                         mesh.sort_solid();
                         let vertices = mesh.solid.len() + mesh.translucent.len();
-                        quads += vertices / 4 + mesh.packed.len();
+                        quads += vertices / 4;
                         bytes += vertices * size_of::<TerrainVertex>()
                             + size_of_val(mesh.packed.as_slice());
                     }
