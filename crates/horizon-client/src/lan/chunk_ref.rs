@@ -367,7 +367,7 @@ mod tests {
                 .hash("minecraft:overworld", &encoder, chunk, around, &body[1..])
                 .unwrap();
             holds.add(hash);
-            assert!(tags.end <= body.len() - 1);
+            assert!(tags.end < body.len());
             hash
         };
         let unchanged = |chunk: &Chunk, around| {
