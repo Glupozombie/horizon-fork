@@ -43,8 +43,8 @@ const SWEEP: usize = 4096;
 /// Columns remembered in one level before it starts again.
 const MAX_COLUMNS: usize = 1 << 17;
 
-/// The chunk hashes a player's client holds.
-pub struct Holds(Mutex<FxHashSet<u64>>);
+/// The chunk hashes a player's client holds, as [`chunk_ref::short`] gives them.
+pub struct Holds(Mutex<FxHashSet<u32>>);
 
 impl Holds {
     /// Whether the client holds nothing of this world.
@@ -52,16 +52,16 @@ impl Holds {
         self.0.lock().unwrap().is_empty()
     }
     fn has(&self, hash: u64) -> bool {
-        self.0.lock().unwrap().contains(&hash)
+        self.0.lock().unwrap().contains(&chunk_ref::short(hash))
     }
     fn add(&self, hash: u64) {
         let mut held = self.0.lock().unwrap();
         if held.len() < MAX_HOLDS {
-            held.insert(hash);
+            held.insert(chunk_ref::short(hash));
         }
     }
     fn remove(&self, hash: u64) {
-        self.0.lock().unwrap().remove(&hash);
+        self.0.lock().unwrap().remove(&chunk_ref::short(hash));
     }
 }
 
@@ -69,7 +69,7 @@ impl Holds {
 #[derive(Default)]
 pub struct Capability {
     asked: bool,
-    held: Option<Vec<u64>>,
+    held: Option<Vec<u32>>,
 }
 
 impl Capability {

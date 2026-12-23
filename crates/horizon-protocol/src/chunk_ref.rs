@@ -5,7 +5,7 @@
 //! **Configuration**: the server asks a client whose `minecraft:brand` is Horizon's, [`query`]
 //! (`[0, REVISION, world]`, `world` naming the server's world). A client that knows the channel
 //! answers [`answer`] (`[1, REVISION, count, count × hash]`), the hashes of the chunks of that
-//! world it holds, at most [`MAX_HELD`], before it acknowledges `FinishConfiguration`. No answer
+//! world it holds (the low 32 bits of each), at most [`MAX_HELD`], before it acknowledges `FinishConfiguration`. No answer
 //! means the client is sent every chunk, as a vanilla client, which is never asked.
 //!
 //! **Play**: [`Message::Store`] comes right before a full chunk and gives it a hash and where its
@@ -29,8 +29,14 @@ use std::ops::Range;
 
 pub const CHANNEL: &str = "horizon:chunk_cache";
 pub const REVISION: u8 = 2;
-/// The most hashes a client answers with: a configuration payload is at most 32 767 bytes.
+/// The most hashes a client answers with.
 pub const MAX_HELD: usize = 4000;
+
+/// What an answer says of a hash: its low half. The upload delays a join on a slow link, and a
+/// false match costs one [`Message::Miss`].
+pub fn short(hash: u64) -> u32 {
+    hash as u32
+}
 /// A block entity list larger than this is not worth a reference.
 pub const MAX_TAGS: usize = 1 << 19;
 
@@ -70,21 +76,21 @@ pub fn answer(held: &[u64]) -> Vec<u8> {
     w.u8(REVISION);
     w.varint(held.len() as i32);
     for &hash in held {
-        w.i64(hash as i64);
+        w.i32(short(hash) as i32);
     }
     w.data
 }
 
-pub fn read_answer(data: &[u8]) -> Result<Vec<u64>> {
+pub fn read_answer(data: &[u8]) -> Result<Vec<u32>> {
     let mut r = Reader::new(data);
     if r.u8()? != ANSWER || r.u8()? != REVISION {
         return Err(Error::new("chunk cache: not an answer"));
     }
     let count = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
-    if count > MAX_HELD || r.remaining() != count * 8 {
+    if count > MAX_HELD || r.remaining() != count * 4 {
         return Err(Error::new("chunk cache: wrong count"));
     }
-    (0..count).map(|_| Ok(r.i64()? as u64)).collect()
+    (0..count).map(|_| Ok(r.i32()? as u32)).collect()
 }
 
 /// A play message's chunk and hash.
@@ -200,7 +206,7 @@ mod tests {
     #[test]
     fn answers_are_bounded_and_checked() {
         let held = vec![1, u64::MAX, 7];
-        assert_eq!(read_answer(&answer(&held)).unwrap(), held);
+        assert_eq!(read_answer(&answer(&held)).unwrap(), [1, u32::MAX, 7]);
         assert_eq!(
             read_answer(&answer(&vec![3; MAX_HELD + 9])).unwrap().len(),
             MAX_HELD
