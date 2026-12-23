@@ -402,7 +402,7 @@ in configuration:
 
 **Chunk cache** (#26733, `lan/chunk_ref.rs`, `chunk_ref_net.rs`). In configuration the server names its
 world, by a random id kept in the world folder (`horizon_chunk_cache.id`), which says nothing about
-the seed, and the client answers with the hashes of up to 4 000 chunks it holds of it. A hash is over a chunk
+the seed, and the client answers with the low 32 bits of up to 4 000 hashes of chunks it holds of it. A hash is over a chunk
 packet without its block entity list, which each reference carries again. The server keeps it in memory
 while the column's sections and neighbour mask are the same, or, after the column was unloaded and read
 back, while a fingerprint of its blocks, biomes and light is, so it is computed once per version and
