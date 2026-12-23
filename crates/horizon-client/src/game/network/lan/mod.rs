@@ -313,6 +313,7 @@ impl LanHost {
         }
         self.broken.append(&mut r.broken);
         self.commands.append(&mut r.commands);
+        self.deferred_commands.append(&mut r.deferred_commands);
         self.quiet.extend(r.quiet.drain(..));
         self.ender_pearls.append(&mut r.ender_pearls);
     }
@@ -3758,10 +3759,11 @@ impl Game<'_> {
                 .filter(|g| super::Dim::from_name(g.dimension) == super::Dim::Overworld)
                 .map(|g| g.position);
             if let Some(feet) = saved
-                && !self.spawn_area_missing(feet).is_empty()
+                && let missing = self.spawn_area_missing(feet)
+                && !missing.is_empty()
             {
                 self.spawn_wait.extend(
-                    self.spawn_area_missing(feet)
+                    missing
                         .into_iter()
                         .map(|chunk| (super::Dim::Overworld, chunk)),
                 );
@@ -4504,8 +4506,14 @@ impl Game<'_> {
                     // `resolve_arrivals` checks), where it then ticks without a player.
                     .map(|chunk| (chunk, 1)),
             )
-            .chain(self.portal_ticket_areas())
-            .chain(self.spawn_ticket_areas())
+            // A region has a copy of every ticket of its level: only those on its own ground are its
+            // to load. An area finishes out to its radius + 1.
+            .chain(
+                self.portal_ticket_areas()
+                    .into_iter()
+                    .chain(self.spawn_ticket_areas())
+                    .filter(|&(chunk, r)| self.streaming.holds_any(chunk, r + 1)),
+            )
             .chain(self.viewed_extra())
             // The chunk the world spawn search is waiting for after a reset, which no player has loaded.
             .chain(self.world_spawn_search_area())
