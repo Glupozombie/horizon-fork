@@ -94,9 +94,8 @@ mod tests {
     /// with 8, and leave 2 with 4, 6 without hyper-threading and an unknown topology alone.
     #[test]
     fn hyper_threads_add_one_chunk_worker_at_most() {
-        let jobs = |threads, physical| {
-            sizing(false, super::beside_frames(threads, physical), Pool::Jobs)
-        };
+        let jobs =
+            |threads, physical| sizing(false, super::beside_frames(threads, physical), Pool::Jobs);
         assert_eq!(jobs(12, Some(6)), 7);
         assert_eq!(jobs(8, Some(4)), 5);
         assert_eq!(jobs(4, Some(2)), 3);
