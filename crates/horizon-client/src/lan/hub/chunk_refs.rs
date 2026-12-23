@@ -36,21 +36,6 @@ impl Hub {
         (!ruled && self.terrain_rules(g.conn).is_none()).then(|| holds.clone())
     }
 
-    /// Whether the column would go as a reference.
-    pub(super) fn holds_reference(
-        &self,
-        chunk: &Chunk,
-        world: &World,
-        protos: Protos,
-        holds: &Holds,
-    ) -> bool {
-        let around = self.encoder.around(chunk, world, protos);
-        self.lan
-            .shared
-            .chunk_refs
-            .has_reference(&self.config.dimension, chunk, around, holds)
-    }
-
     /// The reference in place of a column the client holds as it is now.
     pub(super) fn chunk_reference(
         &self,

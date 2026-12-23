@@ -4663,9 +4663,15 @@ impl Hub {
             .filter(|(_, c)| terrain_ready(c))
             .take(near_take.saturating_add(refs))
             .take_while(|(_, c)| {
-                let held = cached
-                    .as_deref()
-                    .is_some_and(|holds| self.holds_reference(c, world, &protos, holds));
+                // Not through `self`: `terrain_ready` above holds part of it.
+                let held = cached.as_deref().is_some_and(|holds| {
+                    self.lan.shared.chunk_refs.has_reference(
+                        &self.config.dimension,
+                        c,
+                        self.encoder.around(c, world, &protos),
+                        holds,
+                    )
+                });
                 let left = if held { &mut refs_left } else { &mut full_left };
                 let fits = *left > 0;
                 *left = left.saturating_sub(1);
