@@ -74,8 +74,6 @@ impl Launcher {
                         .max_w(px(560.))
                         .p(px(20.))
                         .rounded(px(16.))
-                        .border_1()
-                        .border_color(t.danger.opacity(0.45))
                         .bg(t.danger.opacity(0.08))
                         .child(
                             div()
@@ -325,6 +323,7 @@ impl Launcher {
         if t.glass && design::active() {
             let mut notices: Vec<AnyElement> = Vec::new();
             notices.extend(self.prepare_notice(cx).map(IntoElement::into_any_element));
+            notices.extend(self.held_notice(cx).map(IntoElement::into_any_element));
             notices.extend(
                 (self.client_error.clone())
                     .map(|e| glass_home::play_notice(e, &t).into_any_element()),
@@ -478,6 +477,7 @@ impl Launcher {
             page.child(self.home_tabs(rows, cx))
         };
         if !t.glass {
+            page = page.children(self.held_notice(cx));
             page = page.children(self.client_error.clone().map(|error| notice(error, &t)));
         }
         page

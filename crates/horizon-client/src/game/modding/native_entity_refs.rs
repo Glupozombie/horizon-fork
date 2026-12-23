@@ -1157,6 +1157,16 @@ impl Game<'_> {
         let _ = self.process_level_events();
         grown
     }
+    /// One of the biome's bone meal features placed at the air block `pos` (the flower branch
+    /// of `GrassBlock.performBonemeal`). False for a refused write, a stale or parked handle, a
+    /// client, a block that is not air and a biome without such a feature.
+    pub(super) fn level_bone_meal_flower(&mut self, level: LevelRef, pos: [i32; 3]) -> bool {
+        if !self.native_level_write_allowed(level, pos) || self.dim.key() != level.dimension() {
+            return false;
+        }
+        let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+        self.with_level(|b, level, ticks| b.place_grass_bone_meal_flower(level, ticks, at))
+    }
     /// Set the biome of the cell holding `pos` to `biome` (`/fillbiome` for one cell). False for a
     /// refused write, a stale or parked handle, a client, an unknown biome and an unchanged cell.
     pub(super) fn level_set_biome(&mut self, level: LevelRef, pos: [i32; 3], biome: &str) -> bool {
@@ -2590,6 +2600,8 @@ pub(super) mod tests {
             assert!(game.level_bone_meal(level, [0, 64, 0]));
             assert_ne!(game.world.block(0, 64, 0), wheat, "the crop grew");
             assert!(!game.level_bone_meal(level, [5, 64, 5]), "stone");
+            assert!(!game.level_bone_meal_flower(level, [5, 64, 5]), "stone");
+            assert!(!game.level_bone_meal_flower(level, [100_000, 64, 0]), "unloaded");
             assert!(!game.level_bone_meal(level, [100_000, 64, 0]), "unloaded");
 
             let current = usize::from(game.world.chunks[&(0, 0)].biome(0, 64, 0));
@@ -2947,7 +2959,7 @@ pub(super) mod tests {
     fn neighbor_changed_writes_blocks_immediately_and_bounds_recursion() {
         use mod_api::{
             BlockKey, BlockPart, BlockUpdateFlags, Hooks, LevelWriteHost, ModEntry, Mods,
-            NeighborChangedEvent, Registrar, RegistrationContext,
+            NeighborChangedV2Event, Registrar, RegistrationContext,
         };
         use std::sync::{
             Arc,
@@ -2959,10 +2971,10 @@ pub(super) mod tests {
         }
         #[mod_api::horizon_part]
         impl BlockPart for ImmediateToggle {
-            fn neighbor_changed(
+            fn neighbor_changed_v2(
                 &self,
                 level: &mut dyn LevelWriteHost,
-                event: &mut NeighborChangedEvent,
+                event: &mut NeighborChangedV2Event,
             ) {
                 let pos = [event.pos.x, event.pos.y, event.pos.z];
                 if level.has_neighbor_signal(pos)
@@ -2986,10 +2998,10 @@ pub(super) mod tests {
         }
         #[mod_api::horizon_part]
         impl BlockPart for PingPong {
-            fn neighbor_changed(
+            fn neighbor_changed_v2(
                 &self,
                 level: &mut dyn LevelWriteHost,
-                event: &mut NeighborChangedEvent,
+                event: &mut NeighborChangedV2Event,
             ) {
                 self.calls.fetch_add(1, Ordering::Relaxed);
                 let target = if event.state.block() == self.other {
@@ -3810,6 +3822,7 @@ pub(super) mod tests {
                         tick_count: 0,
                         invulnerable: false,
                         invulnerable_time: 0,
+                        no_gravity: false,
                         impulse: Default::default(),
                         spawn_extra_particles_on_fall: false,
                     });
@@ -5431,13 +5444,8 @@ pub(super) mod tests {
             game.level_block_shape(level, state, [0, 64, 0], kind)
                 .unwrap()
         };
-        game.inventory[game.selected] = Some(horizon_client::items::ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: "minecraft:light".into(),
-            count: 1,
-            damage: 0,
-            extra: None,
-        });
+        game.inventory[game.selected] =
+            Some(horizon_client::items::ItemStack::new("minecraft:light", 1));
         assert!(shape(&mut game, "minecraft:light", BlockShapeKind::Outline).is_empty());
         assert_eq!(
             game.outline_boxes([0, 64, 0]),
@@ -5570,7 +5578,6 @@ pub(super) mod tests {
             .default_state("minecraft:air")
             .unwrap();
         // Exercise the generated typed boundary, not only the native engine-input helpers.
-        use crate::game::api_values::TryIntoApi;
         let api_stone: mod_api::BlockState = stone.try_into_api().unwrap();
         let invalid: mod_api::BlockState =
             mod_api::BlockStateRecord::new(api_stone.block(), u16::MAX).into();
@@ -5754,13 +5761,10 @@ pub(super) mod tests {
             else {
                 panic!("chest block entity missing")
             };
-            items[0] = Some(horizon_client::items::ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:diamond".into(),
-                count: 3,
-                damage: 0,
-                extra: None,
-            });
+            items[0] = Some(horizon_client::items::ItemStack::new(
+                "minecraft:diamond",
+                3,
+            ));
         };
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], chest, flags),

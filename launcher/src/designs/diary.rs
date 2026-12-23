@@ -188,7 +188,7 @@ pub(super) fn under(
     Some(
         div()
             .flex_none()
-            .overflow_hidden()
+            .cut_straight()
             .child(list)
             .with_animation(
                 SharedString::from(format!("ways-{}", row.name)),

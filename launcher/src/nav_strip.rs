@@ -274,15 +274,8 @@ impl NavStrip {
             // reach the tab under it.
             button
         };
-        // The plate's own colour: its solid fill in Performance mode, else what the glass is
-        // tinted with.
-        let shade = crate::glass::plain_fill().unwrap_or_else(|| {
-            if ui::light() {
-                gpui::white()
-            } else {
-                ui::color(ui::look().base)
-            }
-        });
+        // The top bar's own colour, so the tabs fade into it.
+        let shade = crate::glass::frame_fill();
         div()
             .absolute()
             .top(px(4.))

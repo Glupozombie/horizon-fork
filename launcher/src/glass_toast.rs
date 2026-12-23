@@ -13,6 +13,9 @@ use std::sync::Mutex;
 /// How long a line stays (`setTimeout(…, 4200)`).
 const SHOWN: Duration = Duration::from_millis(4200);
 
+/// How long a line takes to fade out once its time is up.
+const LEAVE: Duration = horizon_theme::MOVE.duration();
+
 /// The line, when it was said, and its number (a new one restarts the 4.2 s).
 static LINE: Mutex<Option<(String, Instant, u64)>> = Mutex::new(None);
 
@@ -30,7 +33,10 @@ const FADE: Duration = Duration::from_millis(900);
 /// over the last [`FADE`]).
 fn current() -> Option<(String, u64, f32)> {
     let mut line = LINE.lock().unwrap_or_else(|e| e.into_inner());
-    if line.as_ref().is_some_and(|l| l.1.elapsed() >= SHOWN) {
+    if line
+        .as_ref()
+        .is_some_and(|l| l.1.elapsed() >= SHOWN + LEAVE)
+    {
         *line = None;
     }
     line.as_ref().map(|l| {
@@ -60,10 +66,7 @@ impl Launcher {
     /// From the drain: whether the line changed (a new one, or the last one gone).
     pub(super) fn toast_tick(&mut self) -> bool {
         // What a click did (a mod removed, a pack switched on...) shows in the list itself: the
-        // line saying so is dropped. Errors stay where they are.
-        if let Some(Ok(_)) = &self.mods.message {
-            self.mods.message = None;
-        }
+        // line saying so is dropped (the mods' in [`Self::mods_message_tick`]). Errors stay where they are.
         fn take_ok<T>(note: &mut Option<Result<T, String>>) -> Option<T> {
             match note.take() {
                 Some(Ok(v)) => Some(v),
@@ -94,7 +97,7 @@ impl Launcher {
             let line = ui::text(13., FontWeight::NORMAL, ink::FULL).text_color(white(ink::FULL));
             (crate::glass::float(20.), line)
         } else {
-            let toast = plate(&t).border_1().border_color(t.rule).bg(t.page);
+            let toast = plate(&t).bg(t.page);
             (toast, text(theme::LABEL).text_color(t.ink))
         };
         Some(

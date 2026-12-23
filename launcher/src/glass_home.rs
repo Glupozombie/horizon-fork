@@ -56,6 +56,7 @@ impl Launcher {
                 actions,
             ))
             .children(self.prepare_notice(cx).map(|notice| notice.mt(px(12.))))
+            .children(self.held_notice(cx).map(|notice| notice.mt(px(12.))))
             .children(
                 self.client_error
                     .clone()
@@ -250,13 +251,11 @@ impl Launcher {
             }
             None => track_hover(
                 chip.when(crate::design::active(), |d| d.px_0())
-                    .border_color(white(ui::edge::REST))
                     .text_color(white(ink::SOFT))
                     .child(ui::hover_edge(
                         &id,
                         crate::design::r(radius::CONTROL),
                         fill::HOVER,
-                        true,
                     ))
                     .child(div().relative().child(label))
                     .tooltip(ui::tip(tr("Change the version in instance settings"))),
@@ -495,7 +494,8 @@ impl Launcher {
         let mods = self
             .selected_instance()
             .filter(|i| i.java.is_none() && !building);
-        let mod_state = mods.and_then(|i| self.native_state_of(i, cx));
+        // While a switched mod is read again, the button keeps its look; a press waits for it.
+        let mod_state = mods.and_then(|i| self.native_state_shown(i, cx));
         let needs_build = matches!(
             mod_state,
             Some(native_status::State::NotBuilt | native_status::State::Outdated)
@@ -637,7 +637,7 @@ impl Launcher {
             // "Sign in to play", a long translation).
             .min_w(px(shape.width))
             .h(px(shape.height))
-            .overflow_hidden()
+            .cut_straight()
             .rounded(px(shape.radius));
         let body = |label: SharedString, icon: &'static str| {
             div()
@@ -652,26 +652,24 @@ impl Launcher {
                 .font_family(shape.font)
                 .text_size(px(shape.size))
                 .font_weight(FontWeight::SEMIBOLD)
-                // The glyph leans into the press while the pointer is on Play.
-                .child(
-                    ui::icon(icon, shape.size + 2., glyph)
-                        .group_hover("play-glyph", |s| s.ml(px(3.)).mr(px(-3.))),
-                )
+                // The glyph leans into the press while the pointer is on Play, and eases back
+                // when it leaves.
+                .child(crate::hover_move(
+                    &SharedString::from("play"),
+                    div().id("play-glyph").flex().flex_none().child(ui::icon(
+                        icon,
+                        shape.size + 2.,
+                        glyph,
+                    )),
+                    |d, t| d.left(px(3. * t)),
+                ))
                 .child(label)
         };
         let busy_none = busy.is_none();
         let group = match busy {
             Some((label, progress)) => base
                 .bg(accent.opacity(0.35))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h_full()
-                        .w(gpui::relative(progress.unwrap_or(0.).clamp(0., 1.)))
-                        .bg(accent),
-                )
+                .child(ui::filled(shape.radius, progress.unwrap_or(0.), accent))
                 .child(
                     ui::tabular(div())
                         .relative()
@@ -691,9 +689,7 @@ impl Launcher {
                     .id("play")
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        if let Some(client) = &this.client {
-                            client.kill();
-                        }
+                        this.stop_client();
                         cx.notify();
                     })),
             ),
@@ -756,6 +752,9 @@ impl Launcher {
                 let main = match (&update, press) {
                     (None, PlayPress::Play) if build_first => {
                         main.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if this.native_state_pending(cx) {
+                                return;
+                            }
                             if this.play_blocked_by_migration() {
                                 cx.notify();
                                 return;
@@ -770,9 +769,8 @@ impl Launcher {
                         }))
                     }
                     (Some(_), _) if stable => {
-                        let release = stable_update.clone();
                         main.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(release) = release.clone() {
+                            if let Some(release) = stable_update.clone() {
                                 this.install_stable_update(release);
                             }
                             cx.notify();
@@ -784,6 +782,9 @@ impl Launcher {
                     })),
                     (None, PlayPress::Play) => {
                         main.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if this.native_state_pending(cx) {
+                                return;
+                            }
                             this.picker.open = false;
                             this.play();
                             cx.notify();
@@ -921,8 +922,6 @@ fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Sta
             .pr(px(16.))
             .rounded(px(crate::design::r(radius::CONTROL)))
             .bg(white(fill::BUTTON))
-            .border_1()
-            .border_color(white(ui::edge::REST))
             .cursor_pointer()
             .font_family(crate::design::font())
             .text_size(px(14.))
@@ -931,12 +930,7 @@ fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Sta
             .text_color(white(ink::BODY))
             .hover(|s| s.text_color(white(ink::FULL)))
             .active(|s| s.bg(white(0.18)))
-            .child(ui::hover_edge(
-                &id,
-                crate::design::r(radius::CONTROL),
-                0.06,
-                true,
-            ))
+            .child(ui::hover_edge(&id, crate::design::r(radius::CONTROL), 0.06))
             .child(
                 ui::icon(icon, 18., white(ink::STRONG))
                     .group_hover(group, |s| s.text_color(white(ink::FULL)))

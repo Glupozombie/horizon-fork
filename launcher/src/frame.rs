@@ -1,5 +1,5 @@
 //! The glass look's frame (the mockup's `launcher-app.tsx`): the sidebar plate with the
-//! instances, the launcher's update, Sculk's card, Discord and the links; the top bar with the
+//! instances, the launcher's update, Discord and the links; the top bar with the
 //! pages in a glass tab strip, the player, Microsoft sign-in and Settings; and the menus they open.
 //! Dark appearance only for now (`docs/design-system.md`, "Glass").
 use super::*;
@@ -235,10 +235,8 @@ impl Launcher {
                 .when(!open, |d| d.hover(|s| s.bg(white(fill::ROW_HOVER))))
                 .cursor_pointer()
                 .child(
-                    div().size(px(26.)).rounded(px(7.)).overflow_hidden().child(
-                        self.profile_heads
-                            .draw(face.as_deref(), 26., self.scale, &t),
-                    ),
+                    self.profile_heads
+                        .draw(face.as_deref(), 26., 7., self.scale, &t),
                 )
                 .children(signed_in.then(|| {
                     div().flex().flex_col().max_w(px(150.)).child(
@@ -329,14 +327,11 @@ impl Launcher {
                     .w(px(40.))
                     .justify_center()
                     .rounded(px(crate::design::r(radius::CONTROL)))
-                    .border_1()
-                    .border_color(white(ui::edge::REST))
                     .cursor_pointer()
                     .child(ui::hover_edge(
                         &sid,
                         crate::design::r(radius::CONTROL),
                         fill::HOVER,
-                        true,
                     ))
                     .child(ui::icon("search-01", 16., white(ink::QUIET)).relative())
                     .tooltip(ui::tip(format!("{} ({key})", tr("Search…"))))
@@ -365,6 +360,7 @@ impl Launcher {
             .child(
                 ui::icon_button(
                     "topbar-settings",
+                    tr("Settings"),
                     "sliders-horizontal",
                     40.,
                     19.,
@@ -423,7 +419,7 @@ impl Launcher {
         let t = self.theme;
         let soft = self.look.accent_soft;
         let now = self.accounts.selected().map(|a| a.uuid.clone());
-        let mut menu = ui::popover(250.)
+        let mut menu = ui::drop_in("account-menu", ui::popover(250.))
             .id("account-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -457,11 +453,10 @@ impl Launcher {
                             div()
                                 .relative()
                                 .size(px(30.))
-                                .rounded(px(8.))
-                                .overflow_hidden()
                                 .child(self.profile_heads.draw(
                                     Some(who.as_str()),
                                     30.,
+                                    8.,
                                     self.scale,
                                     &t,
                                 )),
@@ -554,7 +549,13 @@ impl Launcher {
         // ends 6 px inside the row and sits in the row's middle.
         let x = f32::from(row.origin.x + row.size.width) - 6. + 12.;
         let button_top = f32::from(row.origin.y) + (f32::from(row.size.height) - 32.) / 2.;
-        let y = (button_top - 8.).min(height - 330.).max(8.);
+        // The note under Remove… takes a few lines more.
+        let tall = if confirm && instance.kind == InstanceKind::Default {
+            420.
+        } else {
+            330.
+        };
+        let y = (button_top - 8.).min(height - tall).max(8.);
         let item = |key: &'static str, icon: &'static str, label: String| {
             ui::menu_row(format!("row-menu-{key}"), icon, label, false, &t)
         };
@@ -582,7 +583,13 @@ impl Launcher {
             } else {
                 tr("Create a desktop shortcut")
             },
-            if confirm {
+            if instance.kind == InstanceKind::Default {
+                if confirm {
+                    tr("Click again to remove")
+                } else {
+                    tr("Remove…")
+                }
+            } else if confirm {
                 tr("Click again to delete")
             } else {
                 tr("Delete…")
@@ -595,7 +602,7 @@ impl Launcher {
             .max(250.)
             .min((viewport_width - 16.).max(0.));
         let x = x.min(viewport_width - width - 8.).max(8.);
-        let mut menu = ui::popover(width)
+        let mut menu = ui::drop_in("row-menu", ui::popover(width))
             .id("row-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -662,8 +669,8 @@ impl Launcher {
                     },
                 )),
             );
-        // Horizon's own instance can't be deleted, nor one while a game runs.
-        let can_delete = instance.kind != InstanceKind::Default
+        // Horizon's own instance can be removed once another instance exists; none while a game runs.
+        let can_delete = (instance.kind != InstanceKind::Default || self.instances.list.len() > 1)
             && self.client.is_none()
             && self.starting_client.is_none();
         let gone = instance.id.clone();
@@ -682,6 +689,15 @@ impl Launcher {
             delete.opacity(0.4).cursor_default()
         };
         menu = menu.child(div().mt(px(4.)).child(delete));
+        if confirm && instance.kind == InstanceKind::Default {
+            menu = menu.child(
+                ui::text(12.5, FontWeight::NORMAL, ink::NOTE)
+                    .px(px(12.))
+                    .pb(px(8.))
+                    .line_height(px(18.))
+                    .child(crate::instances_page::removal_note(&instance.name)),
+            );
+        }
         Some(
             deferred(anchored().position(point(px(x), px(y))).child(menu))
                 .with_priority(1)

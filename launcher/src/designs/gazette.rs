@@ -98,7 +98,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                 .id("paper-lead")
                 .w_full()
                 .h(px(262.))
-                .overflow_hidden()
+                .cut_straight()
                 .bg(white(0.1))
                 .children(picture.map(|p| img(p).size_full().object_fit(ObjectFit::Cover))),
             0,
@@ -131,7 +131,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                     .id(SharedString::from(format!("paper-shot-{n}")))
                     .flex_1()
                     .h(px(112.))
-                    .overflow_hidden()
+                    .cut_straight()
                     .hover(|s| s.opacity(0.85))
                     .child(picture),
                 n,

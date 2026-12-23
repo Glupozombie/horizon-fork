@@ -3,6 +3,7 @@
 //! or off. Add pack… and Open folder head the list; packs dropped on it are added; Remove
 //! (clicked twice) shows under the pointer. Dark appearance only.
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
 use glass_home_lists::{danger_button, danger_line, picture};
 use gpui::ExternalPaths;
@@ -175,6 +176,7 @@ impl Launcher {
             } else {
                 ui::icon_button(
                     SharedString::from(format!("{key}-remove")),
+                    tr("Remove this pack"),
                     "delete-02",
                     36.,
                     17.,
@@ -191,6 +193,7 @@ impl Launcher {
         });
         let toggle = ui::toggle(
             SharedString::from(format!("{key}-toggle")),
+            pack.title.clone(),
             pack.enabled,
             self.look.accent,
             self.look.on_accent,
@@ -212,6 +215,7 @@ impl Launcher {
             }))
         };
         ui::list_row(key, hovered || confirming, hover, &t)
+            .a11y_name(pack.title.clone())
             .child(picture(icon, "package-01"))
             .child(ui::list_text(pack.title.clone(), note.join(" · ")))
             .children(remove.map(|r| div().relative().child(r)))
@@ -252,6 +256,7 @@ impl Launcher {
                     .child(
                         ui::icon_button(
                             "screenshots-folder",
+                            tr("Open the screenshots folder"),
                             "folder-01",
                             32.,
                             17.,
@@ -295,7 +300,6 @@ impl Launcher {
                             .w_full()
                             .aspect_ratio(16. / 9.)
                             .rounded(px(crate::design::r(radius::ROW)))
-                            .overflow_hidden()
                             .bg(white(fill::HOVER))
                             .children(picture),
                     )

@@ -246,7 +246,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
                     .id(SharedString::from(format!("bench-shot-{i}")))
                     .aspect_ratio(16. / 9.)
                     .rounded(px(5.))
-                    .overflow_hidden()
+                    .cut_straight()
                     .hover(|s| s.opacity(0.85))
                     .child(picture),
                 i,

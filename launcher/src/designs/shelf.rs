@@ -64,7 +64,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
             .w(px(w))
             .h(px(h))
             .rounded(px(26.))
-            .overflow_hidden()
+            .cut_straight()
             .bg(colour);
         let face = match cover.clone().filter(|_| on) {
             Some(picture) => face

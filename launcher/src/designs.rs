@@ -424,7 +424,7 @@ impl Launcher {
             .w(px(w))
             .h(px(h))
             .rounded(px(design::r(radius::CONTROL)))
-            .overflow_hidden();
+            .cut_straight();
         match self.worlds.icons.get(&world.path) {
             Some(image) => frame
                 .child(

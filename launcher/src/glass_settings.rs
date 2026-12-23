@@ -72,7 +72,7 @@ const INDEX: [&[&str]; 10] = [
         "Update mods automatically",
         "Memory",
     ],
-    &["Proxy"],
+    &["Proxy", "Custom Certificate"],
     &["Storage", "Disk space", "Cache"],
     &["Data collection", "Telemetry", "Crash reports"],
     &["No AI", "Agents", "MCP"],
@@ -160,8 +160,6 @@ fn tile(lead: AnyElement, title: String, note: String, action: AnyElement) -> Di
         .min_w(px(140.))
         .rounded(px(crate::design::r(radius::LARGE)))
         .bg(white(0.045))
-        .border_1()
-        .border_color(white(ui::edge::REST))
         .p(px(20.))
         .child(div().child(lead))
         .child(
@@ -440,11 +438,19 @@ impl Launcher {
 
     /// Settings as a dialog over the page the player was on (the glass look): the list and
     /// pane of [`Self::glass_settings`] on a plate, closed by its ✕, a press outside or Escape.
-    pub(super) fn settings_dialog(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// Settings over the dimmed page, `p` of the way in (0 to 1). `leaving`: it is easing out,
+    /// already closed, and takes no presses.
+    pub(super) fn settings_dialog(
+        &mut self,
+        p: f32,
+        leaving: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
         let body = self.settings_page(cx);
         let close = ui::icon_button(
             "settings-close",
+            tr("Close"),
             "cancel-01",
             36.,
             18.,
@@ -457,11 +463,16 @@ impl Launcher {
             this.go(this.behind);
             cx.notify();
         }));
+        // The dimming fades in and the page rises into place as Settings opens, and the other
+        // way as it closes.
+        let shown = p.clamp(0., 1.);
         // Full screen: the whole window under the top bar, the content in a centred column.
         let card = div()
             .id("settings-card")
             .occlude()
             .relative()
+            .top(px(motion::PAGE_RISE * 2. * (1. - p)))
+            .opacity(shown)
             .flex()
             .flex_col()
             .w_full()
@@ -499,6 +510,7 @@ impl Launcher {
                         .top_0()
                         .left_0()
                         .size_full()
+                        .opacity(shown)
                         .child(ui::scrim_backdrop()),
                 )
             })
@@ -508,9 +520,14 @@ impl Launcher {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(ui::scrim().opacity(if ui::light() { 0.3 } else { 0.55 })),
+                    .bg(ui::scrim().opacity(if ui::light() { 0.3 } else { 0.55 }))
+                    .opacity(shown),
             )
             .child(card)
+            // Easing out, it is already closed: a cover takes the presses meant for it.
+            .when(leaving, |d| {
+                d.child(div().absolute().top_0().left_0().size_full().occlude())
+            })
     }
 
     /// Turns the open Settings to a page of [`SECTIONS`], from its top.
@@ -694,7 +711,9 @@ impl Launcher {
         let launcher = section(0)
             .child(self.language_row(cx))
             .child(self.while_playing_row(n, cx));
-        let network = section(5).child(self.proxy_row(n, cx));
+        let network = section(5)
+            .child(self.proxy_row(n, cx))
+            .child(self.cert_row(n + 1, cx));
         let game = section(4)
             .child(self.game_architecture_row(n, cx))
             .child(self.game_args_row(n + 1, cx))
@@ -828,7 +847,6 @@ pub(super) fn nav_item(
         .py(px(if sub.is_some() { 6. } else { 0. }))
         .px(px(if wide { 12. } else { 10. }))
         .rounded(px(crate::design::r(radius::ROW)))
-        .border_1()
         .cursor_pointer()
         .font_family(crate::design::font())
         .text_size(px(14.))
@@ -837,19 +855,12 @@ pub(super) fn nav_item(
         // The clean look: a soft fill marks the section, no outline or bar.
         let _ = accent;
         d.bg(white(0.08))
-            .border_color(gpui::transparent_black())
             .font_weight(FontWeight::MEDIUM)
             .text_color(white(ink::FULL))
     } else {
-        d.border_color(gpui::transparent_black())
-            .text_color(white(0.7))
+        d.text_color(white(0.7))
             .hover(|s| s.text_color(white(ink::FULL)))
-            .child(ui::hover_edge(
-                &id,
-                crate::design::r(radius::ROW),
-                0.06,
-                true,
-            ))
+            .child(ui::hover_edge(&id, crate::design::r(radius::ROW), 0.06))
     };
     let d = d
         .child(
@@ -892,16 +903,10 @@ impl Launcher {
             .h(px(40.))
             .pl(px(12.))
             .pr(px(6.))
-            .overflow_hidden()
+            .cut_straight()
             .rounded(px(crate::design::r(radius::ROW)))
             .bg(white(if focused { 0.11 } else { 0.06 }))
-            .border_1()
-            .border_color(if focused {
-                ui::color(soft).opacity(0.7)
-            } else {
-                white(ui::edge::REST)
-            })
-            .child(ui::back_edge(crate::design::r(radius::ROW), 0., true))
+            .child(ui::back_edge(crate::design::r(radius::ROW), 0.))
             .cursor_text()
             .font_family(crate::design::font())
             .text_size(px(14.))
@@ -926,6 +931,7 @@ impl Launcher {
                 d.child(
                     ui::icon_button(
                         "settings-search-clear",
+                        tr("Clear the search"),
                         "cancel-01",
                         26.,
                         14.,
@@ -960,6 +966,12 @@ impl Launcher {
                 cx.stop_propagation();
                 cx.notify();
             }));
+        let field = crate::a11y::text_input(
+            "settings-search",
+            field,
+            tr("Search settings"),
+            self.settings_query.text().to_string(),
+        );
         line_edit::mouse(field, cx, |this| &mut this.settings_query)
     }
 }

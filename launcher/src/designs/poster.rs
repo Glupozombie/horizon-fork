@@ -106,7 +106,7 @@ pub(super) fn frame(
                 .child(
                     div()
                         .relative()
-                        .overflow_hidden()
+                        .cut_straight()
                         .w(relative(0.42))
                         .bg(accent())
                         .child(sun(150., relative(0.78), 290.))
@@ -166,7 +166,7 @@ pub(super) fn home(l: &mut Launcher, home: Home, cx: &mut Context<Launcher>) -> 
         .relative()
         .flex_none()
         .w(relative(share))
-        .overflow_hidden()
+        .cut_straight()
         .bg(accent())
         .child(sun(
             l.window_width * 0.36,

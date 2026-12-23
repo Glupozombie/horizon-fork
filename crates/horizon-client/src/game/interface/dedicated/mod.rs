@@ -2110,18 +2110,64 @@ impl Game<'_> {
             bonus_chest,
             ..horizon_client::save::WorldGen::default()
         };
-        horizon_client::save::write_world_gen_settings_with(
+        // A pack's or a mod's preset is remembered by name, as the create world screen does:
+        // `register_preset_spawn_center` finds the world by it.
+        let named = !preset.starts_with("minecraft:");
+        horizon_client::save::write_world_gen_settings_for_preset(
             dir,
             props.seed,
             options,
             None,
             None,
             Some(dimensions),
+            named.then_some(preset),
         )?;
         if !safe_mode {
             datapack::write_selection(dir, &selection.enabled, &selection.disabled)?;
         }
         Ok(selection)
+    }
+}
+
+#[cfg(test)]
+mod new_world_preset_tests {
+    use crate::game::native_machines::tests::server_game;
+
+    /// The preset a new dedicated world is saved with, for a pack preset and for a vanilla one.
+    fn saved(level_type: &str) -> Option<String> {
+        let root = std::env::temp_dir().join(format!(
+            "hz-dedicated-preset-name-{}-{}",
+            std::process::id(),
+            level_type.replace(':', "-")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |rel: &str, text: &str| {
+            let path = root.join("datapacks/fixture").join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("pack.mcmeta", r#"{"pack":{"description":"fixture","min_format":107,"max_format":107}}"#);
+        write(
+            "data/fixture/worldgen/world_preset/islands.json",
+            r#"{"dimensions":{"minecraft:overworld":{"type":"minecraft:overworld","generator":{"type":"minecraft:noise","settings":"minecraft:overworld","biome_source":{"type":"minecraft:fixed","biome":"minecraft:plains"}}}}}"#,
+        );
+        let mut resources = None;
+        let game = server_game(&mut resources);
+        let file = root.join("server.properties");
+        std::fs::write(&file, format!("level-type={level_type}\n")).unwrap();
+        let props =
+            super::ServerProperties::from_file(&file, &mut super::SystemEntropy::default()).unwrap();
+        game.write_world_gen(&root, &props, false, false).unwrap();
+        let (preset, _) = horizon_client::save::read_saved_preset(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        preset
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_new_dedicated_world_remembers_a_packs_preset_by_name() {
+        assert_eq!(saved("fixture:islands").as_deref(), Some("fixture:islands"));
+        assert_eq!(saved("minecraft:normal"), None);
     }
 }
 
@@ -2847,6 +2893,7 @@ impl Game<'_> {
             compression_threshold: props.network_compression_threshold,
             rate_limit: props.rate_limit,
             enable_status: props.enable_status,
+            allowed_connection_ids: props.allowed_connection_id_list(),
             hide_online_players: props.hide_online_players,
             favicon,
             secure_chat: Some(secure_chat),
@@ -3017,7 +3064,11 @@ impl Game<'_> {
                 .get(ADMIN_FEEDBACK_PROPERTY)
                 .is_none_or(|v| v.trim() != "false");
         }
-        if self.provenance_on() {
+        if self.provenance_on()
+            || self
+                .lan
+                .as_ref()
+                .is_some_and(|h| h.hub.anticheat_command_level().is_some()) {
             self.refresh_provenance_commands();
         }
         log(
@@ -3451,9 +3502,7 @@ impl Game<'_> {
         self.lan.as_ref().and_then(|h| {
             // A held player (arriving from another server) is sent the level too, so it
             // holds the world loaded around it as a placed player does.
-            h.hub
-                .loading_chunks(|g| super::game_mode::loads_chunks(rule, g.spectator()))
-                .next()
+            h.loading_chunks(rule).next()
         })
     }
 
@@ -5924,35 +5973,12 @@ mod console_source_tests {
         let root = std::path::PathBuf::from(
             std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources required"),
         );
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::loaded_game(
+            &mut resources,
+            root,
             crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
+        );
         game.build_registries();
         game.set_allow_commands(true);
         game.world
