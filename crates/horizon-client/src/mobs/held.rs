@@ -97,10 +97,7 @@ pub(super) fn draw(
     items: &HandItems<'_>,
     skin: &mut Skin<'_>,
 ) -> bool {
-    for (slot, hand_slot, off_hand) in [
-        (MAINHAND, gear::MAIN, false),
-        (OFFHAND, gear::OFF, true),
-    ] {
+    for (slot, hand_slot, off_hand) in [(MAINHAND, gear::MAIN, false), (OFFHAND, gear::OFF, true)] {
         if mob.extra.slot_stack(slot).is_none() {
             continue;
         }

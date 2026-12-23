@@ -176,13 +176,15 @@ impl Bodies {
         frame
             .parts
             .extend_from_slice(&chunk.frame.parts[posed.parts.clone()]);
-        frame
-            .jobs
-            .extend(chunk.frame.jobs[posed.jobs.clone()].iter().map(|&job| SkinJob {
-                part: job.part.wrapping_add(parts),
-                dst: job.dst.wrapping_add(dst),
-                ..job
-            }));
+        frame.jobs.extend(
+            chunk.frame.jobs[posed.jobs.clone()]
+                .iter()
+                .map(|&job| SkinJob {
+                    part: job.part.wrapping_add(parts),
+                    dst: job.dst.wrapping_add(dst),
+                    ..job
+                }),
+        );
         frame.vertices += posed.vertices.end - posed.vertices.start;
         Some(Appended {
             bounds: posed.bounds,

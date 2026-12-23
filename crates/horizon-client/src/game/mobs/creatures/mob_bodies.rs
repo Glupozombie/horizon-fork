@@ -91,10 +91,7 @@ impl Game<'_> {
                     (lo - camera - glam::DVec3::splat(0.5)).as_vec3(),
                     (hi - camera + glam::DVec3::splat(0.5)).as_vec3(),
                 );
-                match self.sight(lo, hi) {
-                    Some(seen) => sight = seen,
-                    None => return None,
-                }
+                sight = self.sight(lo, hi)?;
             }
             let outline = self.mob_outline(mob).filter(|_| sight.camera);
             // Entity.DATA_SHARED_FLAGS_ID invisible (the flag the invisibility
