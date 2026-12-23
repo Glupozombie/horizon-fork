@@ -12,8 +12,8 @@ type Protos<'a> = &'a dyn Fn(i32, i32) -> Option<SectionMask>;
 
 /// References a player is sent in one tick at most, and how many it may not yet have taken: a
 /// client reads each from its disk, and no more than this wait in its queues.
-const REFS_PER_TICK: u32 = 64;
-const REFS_IN_FLIGHT: u32 = 256;
+const REFS_PER_TICK: u32 = 32;
+const REFS_IN_FLIGHT: u32 = 96;
 
 /// The references the next tick may carry.
 pub(super) fn reference_budget(in_flight: u32) -> usize {

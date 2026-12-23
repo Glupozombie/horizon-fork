@@ -407,7 +407,9 @@ packet without its block entity list, which each reference carries again. The se
 while the column's sections and neighbour mask are the same, or, after the column was unloaded and read
 back, while a fingerprint of its blocks, biomes and light is, so it is computed once per version and
 shared. It is not saved with the chunk: after a restart the server encodes a chunk once to learn its hash, and
-still neither compresses nor sends it. A client that lost an entry asks for the chunk again. The cache is
+still neither compresses nor sends it. A client that lost an entry asks for the chunk again. References go outside
+chunk batches, at most 32 a tick and 96 not yet answered for, so they do not wait for the full chunks'
+quota. The cache is
 `chunk-cache/<version>/<server>/<world>/<dimension>/` in the game folder, at most 256 MiB, least recently
 used first out. No references for a player under terrain (anti-xray) rules, with a mod that rewrites or
 rules on chunk packets, on an older release, or for the integrated host; nor for the far ring.
