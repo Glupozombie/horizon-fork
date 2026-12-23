@@ -36,8 +36,8 @@ use super::region_map::{Area, Claim, Kind, RegionId, Section, SectionMap};
 use super::region_profile::{SplitLaps, Step};
 use super::{Dim, Game, Mob, Resources};
 use horizon_client::Result;
-use horizon_client::streaming::{Own, Tenure};
 use horizon_client::join_seq::{JoinList, Joined, ResidentList};
+use horizon_client::streaming::{Own, Tenure};
 use horizon_core::fast_hash::{FxHashMap, FxHashSet};
 use horizon_core::position::ChunkPos;
 use std::collections::HashMap;
@@ -518,8 +518,10 @@ fn stop_region_levels(games: Vec<StoppingRegion>) -> Vec<StoppedRegion> {
                 block_states.sync(w.pack.assets.registry);
                 Game::sync_block_change_causes();
                 let _passes = w.regions.pass_owner.scope();
-                w.stop_region_level(autosave_err.map(Into::into))
-                    .map_err(|e| e.to_string())
+                horizon_client::spans::startup::quiet_time("stop.regions.region", || {
+                    w.stop_region_level(autosave_err.map(Into::into))
+                        .map_err(|e| e.to_string())
+                })
             }));
             let _ = done.send((k, w, result));
         }
@@ -1560,10 +1562,7 @@ impl Game<'_> {
         let (shared, id) = (Arc::clone(&link.shared), link.id);
         let leaving = Arc::clone(&self.regions.leaving);
         self.streaming.set_own(Some(Arc::new(move |x, z| {
-            let owner = shared
-                .map
-                .owner_of_chunk((x, z))
-                .filter(|o| o.id == id)?;
+            let owner = shared.map.owner_of_chunk((x, z)).filter(|o| o.id == id)?;
             Some(Tenure {
                 since: owner.since,
                 open: !shared.server_holds((x, z))
@@ -3060,6 +3059,7 @@ impl Game<'_> {
         let home = self.dim;
         let until = std::time::Instant::now() + super::region_cell::hang_limit();
         let dims: Vec<Dim> = self.regions.resident.keys().copied().collect();
+        let park = horizon_client::spans::startup::quiet_step("stop.regions.park");
         // Pass 1: park every worker region across every dimension, repeatedly adopting any child
         // regions born during a worker's final tick (`slot.born`) until no worker is running.
         let mut parked: Vec<(Dim, ResidentSet)> = Vec::with_capacity(dims.len());
@@ -3095,6 +3095,8 @@ impl Game<'_> {
             }
             parked.push((dim, set));
         }
+        drop(park);
+        let transfers_step = horizon_client::spans::startup::quiet_step("stop.regions.transfers");
         // Now that every worker thread is parked, drain any in-flight player transfers and
         // handoffs back into the server game so their sole live `PlayerKit` (inventory, stats,
         // advancements) is saved and disconnected by `remove_all_players` instead of stranded.
@@ -3127,6 +3129,8 @@ impl Game<'_> {
             }
             self.bind_lan_residents();
         }
+        drop(transfers_step);
+        let _save = horizon_client::spans::startup::quiet_step("stop.regions.save");
         // Pass 2: stop and save every parked region, merge its shutdown player-save ledger back
         // into the server's `stop_players`, and pull back any raids/fight returned on the final tick.
         for (dim, mut set) in parked {
@@ -3927,7 +3931,9 @@ impl Game<'_> {
             *have = (*have).max(kind);
         }
         self.streaming.forced.extend(b.streaming.forced.drain());
-        self.streaming.compact_forced.extend(b.streaming.compact_forced.drain());
+        self.streaming
+            .compact_forced
+            .extend(b.streaming.compact_forced.drain());
         // Its sections on their way out are this game's now (the map reassigns them), and leave from here.
         let left: Vec<_> = b
             .regions
@@ -6987,6 +6993,7 @@ pub(super) mod tests {
                             age: 0,
                             dimensions_override: None,
                             render_bounds_override: None,
+                            pickable_override: None,
                             fall_distance: 0.0,
                             payload_version: 1,
                             payload_bytes: Vec::new(),
@@ -8191,6 +8198,7 @@ pub(super) mod tests {
                             age: 0,
                             dimensions_override: None,
                             render_bounds_override: None,
+                            pickable_override: None,
                             fall_distance: 0.0,
                             payload_version: 1,
                             payload_bytes: Vec::new(),
@@ -9254,9 +9262,14 @@ pub(super) mod tests {
                 born.game
                     .block_ticks
                     .blocks
-                    .tick(103, 100, |_| true, |_, t| {
-                        ran_rescheduled.push((t.pos, t.trigger_tick));
-                    })
+                    .tick(
+                        103,
+                        100,
+                        |_| true,
+                        |_, t| {
+                            ran_rescheduled.push((t.pos, t.trigger_tick));
+                        },
+                    )
                     .unwrap();
                 assert_eq!(ran_rescheduled, vec![(lend_block, 103)]);
 
@@ -9283,7 +9296,11 @@ pub(super) mod tests {
                     return_key.0,
                     return_key.1
                 ));
-                assert!(a.tickets.levels().loaded_ticking(return_key.0, return_key.1));
+                assert!(
+                    a.tickets
+                        .levels()
+                        .loaded_ticking(return_key.0, return_key.1)
+                );
                 a.sync_tick_chunks();
                 a.start_ticking_chunks();
                 assert!(
@@ -9294,9 +9311,14 @@ pub(super) mod tests {
                 let mut ran_back = Vec::new();
                 a.block_ticks
                     .blocks
-                    .tick(200, 100, |_| true, |_, t| {
-                        ran_back.push((t.pos, t.trigger_tick));
-                    })
+                    .tick(
+                        200,
+                        100,
+                        |_| true,
+                        |_, t| {
+                            ran_back.push((t.pos, t.trigger_tick));
+                        },
+                    )
                     .unwrap();
                 assert_eq!(ran_back, vec![(return_block, 200)]);
                 assert_eq!(
