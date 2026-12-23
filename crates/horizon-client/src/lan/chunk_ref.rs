@@ -111,28 +111,31 @@ struct Entry {
 }
 
 impl Entry {
-    /// Whether the hash is of `chunk` as it is: by its sections' addresses, or for a column
-    /// loaded again by their content, after which the addresses are its new ones.
-    fn is_of(&mut self, chunk: &Chunk, around: SectionMask, key: u64) -> bool {
-        if self.around != around {
-            return false;
-        }
-        let same = self.sections.len() == chunk.sections.len()
+    fn same_sections(&self, chunk: &Chunk) -> bool {
+        self.sections.len() == chunk.sections.len()
             && self
                 .sections
                 .iter()
                 .zip(&chunk.sections)
-                .all(|(w, s)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(s)));
-        if same {
-            return true;
-        }
-        if fingerprint(chunk, key) != self.content {
-            return false;
-        }
-        stats().ref_reloads.fetch_add(1, Ordering::Relaxed);
-        self.sections = chunk.sections.iter().map(Arc::downgrade).collect();
-        true
+                .all(|(w, s)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(s)))
     }
+
+    fn known(&self) -> Known {
+        Known {
+            hash: self.hash,
+            tags_at: self.tags_at,
+            after_tags: self.after_tags,
+            candidates: self.candidates.clone(),
+        }
+    }
+}
+
+/// What an [`Entry`] says about the column's packet, taken out of the lock.
+struct Known {
+    hash: u64,
+    tags_at: usize,
+    after_tags: usize,
+    candidates: Arc<[(u16, u16, u32)]>,
 }
 
 /// A hash of the column's sections as they are stored: cheap to take beside encoding them, and
@@ -197,6 +200,43 @@ impl Server {
         self.world.get().map(|w| w.0)
     }
 
+    /// What is known of the column as it is, if its hash is `wanted`: by its sections'
+    /// addresses, or for a column loaded again by their content, after which the addresses are
+    /// its new ones. The content is fingerprinted outside the lock, which every level shares.
+    fn known(
+        &self,
+        level: &str,
+        chunk: &Chunk,
+        around: SectionMask,
+        key: u64,
+        wanted: impl Fn(u64) -> bool,
+    ) -> Option<Known> {
+        let at = (chunk.x, chunk.z);
+        let content = {
+            let hashes = self.hashes.lock().unwrap();
+            let e = hashes.levels.get(level)?.get(&at)?;
+            if e.around != around || !wanted(e.hash) {
+                return None;
+            }
+            if e.same_sections(chunk) {
+                return Some(e.known());
+            }
+            e.content
+        };
+        if fingerprint(chunk, key) != content {
+            return None;
+        }
+        let mut hashes = self.hashes.lock().unwrap();
+        let e = hashes.levels.get_mut(level)?.get_mut(&at)?;
+        // Another thread may have replaced it meanwhile.
+        if e.around != around || e.content != content || !wanted(e.hash) {
+            return None;
+        }
+        stats().ref_reloads.fetch_add(1, Ordering::Relaxed);
+        e.sections = chunk.sections.iter().map(Arc::downgrade).collect();
+        Some(e.known())
+    }
+
     /// The column's hash and where its tags are, computed from `body`, its packet's payload as
     /// `encoder` wrote it now, unless it is known. None for a body that cannot be read.
     pub(super) fn hash(
@@ -208,14 +248,8 @@ impl Server {
         body: &[u8],
     ) -> Option<(u64, std::ops::Range<usize>)> {
         let key = self.world.get()?.1;
-        let mut hashes = self.hashes.lock().unwrap();
-        if let Some(e) = hashes
-            .levels
-            .get_mut(level)
-            .and_then(|l| l.get_mut(&(chunk.x, chunk.z)))
-            && e.is_of(chunk, around, key)
-        {
-            return Some((e.hash, e.tags_at..body.len().checked_sub(e.after_tags)?));
+        if let Some(k) = self.known(level, chunk, around, key, |_| true) {
+            return Some((k.hash, k.tags_at..body.len().checked_sub(k.after_tags)?));
         }
         let started = std::time::Instant::now();
         let tags = chunk_ref::tags_range(body).ok()?;
@@ -236,6 +270,7 @@ impl Server {
         stats()
             .ref_hash_ns
             .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let mut hashes = self.hashes.lock().unwrap();
         hashes.stored += 1;
         if hashes.stored.is_multiple_of(SWEEP) {
             for level in hashes.levels.values_mut() {
@@ -266,14 +301,9 @@ impl Server {
         holds: &Holds,
     ) -> Option<Vec<u8>> {
         let key = self.world.get()?.1;
-        let (hash, candidates) = {
-            let mut hashes = self.hashes.lock().unwrap();
-            let e = hashes.levels.get_mut(level)?.get_mut(&(chunk.x, chunk.z))?;
-            if !holds.has(e.hash) || !e.is_of(chunk, around, key) {
-                return None;
-            }
-            (e.hash, e.candidates.clone())
-        };
+        let Known {
+            hash, candidates, ..
+        } = self.known(level, chunk, around, key, |hash| holds.has(hash))?;
         let mut entities: Vec<BlockEntityInfo> = candidates
             .iter()
             .filter_map(|&(section, cell, state)| {
