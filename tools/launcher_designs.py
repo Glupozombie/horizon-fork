@@ -29,6 +29,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+try:
+    from . import lab
+except ImportError:
+    import lab
+
 DESIGNS = [
     "overhaul", "dock", "workbench", "gazette", "prompt", "shelf",
     "hotbar", "poster", "departures", "journal", "atlas",
@@ -278,10 +283,10 @@ def make_profile(root: Path, art: Path):
     shutil.rmtree(root, ignore_errors=True)
     launcher, game = root / "launcher", root / "game"
     version = launcher / "versions" / TAG
-    prepared = version / ".local/horizon-client/26.4.1"
+    prepared = version / ".local/horizon-client" / lab.VERSION
     prepared.mkdir(parents=True)
     (version / ".installed").touch()
-    (version / "research-lock.json").write_text('{"minecraft":{"version":"26.4.1"}}')
+    (version / "research-lock.json").write_text(json.dumps({"minecraft": {"version": lab.VERSION}}))
     (prepared / "horizon-resources.json").write_text("{}")
     game.mkdir(parents=True)
     (game / "telemetry").mkdir()
@@ -369,20 +374,16 @@ def status_server(address, players, room):
 
 
 def shoot(exe, root, out, design, page, size, display, wait):
-    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
     scratch = root.parent / f"run-{design}-{page}"
     shutil.rmtree(scratch, ignore_errors=True)
     shutil.copytree(root, scratch, symlinks=True)
-    env.update({
-        "DISPLAY": f":{display}", "HORIZON_HOME": str(scratch / "game"),
-        "HORIZON_LAUNCHER_HOME": str(scratch / "launcher"),
-        "HORIZON_LAUNCHER_TRASH": str(scratch / "trash"), "HORIZON_LAUNCHER_DESKTOP": str(scratch / "desk"),
-        "HORIZON_LAUNCHER_CLIPBOARD": str(scratch / "clip"), "XDG_DATA_HOME": str(scratch / "data"),
-        "XDG_CONFIG_HOME": str(scratch / "config"), "HORIZON_LAUNCHER_NO_SELF_UPDATE": "1",
-        "HORIZON_NO_AUDIO": "1", "HORIZON_TELEMETRY_URL": "off", "HORIZON_LAUNCHER_PREVIEW_OWNER": "1",
-        "HORIZON_LAUNCHER_SIZE": f"{size[0]}x{size[1]}", "HORIZON_LAUNCHER_DESIGN": design,
-        "HORIZON_LAUNCHER_PAGE": page,
-    })
+    base = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
+    env = lab.game_env(
+        base, DISPLAY=f":{display}", HORIZON_HOME=scratch / "game", HORIZON_LAUNCHER_HOME=scratch / "launcher",
+        HORIZON_LAUNCHER_TRASH=scratch / "trash", HORIZON_LAUNCHER_DESKTOP=scratch / "desk",
+        HORIZON_LAUNCHER_CLIPBOARD=scratch / "clip", XDG_DATA_HOME=scratch / "data",
+        XDG_CONFIG_HOME=scratch / "config", HORIZON_TELEMETRY_URL="off", HORIZON_LAUNCHER_PREVIEW_OWNER=1,
+        HORIZON_LAUNCHER_SIZE=f"{size[0]}x{size[1]}", HORIZON_LAUNCHER_DESIGN=design, HORIZON_LAUNCHER_PAGE=page)
     screen = subprocess.Popen(["Xvfb", f":{display}", "-screen", "0", f"{size[0]}x{size[1]}x24"],
                               stderr=subprocess.DEVNULL)
     time.sleep(1)
