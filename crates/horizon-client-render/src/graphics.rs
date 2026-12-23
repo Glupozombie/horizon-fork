@@ -1547,6 +1547,8 @@ impl Graphics {
         // raises its server thread). Leaving two idled a core of a 4-thread
         // laptop while a world loaded: a teleport there took ~15% longer. On Apple
         // silicon only the performance cores count (horizon_threads::default_workers).
+        // With hyper-threading the game takes fewer than vanilla: one a physical core
+        // and one more (`horizon_threads::sizing`).
         horizon_threads::sizing::for_pool_with(self.battery, horizon_threads::sizing::Pool::Jobs)
     }
     /// The frame cap battery mode adds: 60 in a world, 30 in menus without a
@@ -2228,10 +2230,12 @@ mod tests {
         let cores = horizon_threads::worker_count();
         // Vanilla's bound: one core is always left for the render and server threads.
         assert!((1..=cores.saturating_sub(1).max(1)).contains(&g.worker_threads()));
-        // The count itself is `horizon_threads::default_workers`, which is one less than
-        // the *smaller* of the machine's cores and its performance cores (a Linux hybrid
-        // CPU reports fewer of the latter), so it is not always `cores - 1`.
-        assert_eq!(g.worker_threads(), horizon_threads::default_workers());
+        // The count itself is the sizing table's: fewer still on a Linux hybrid CPU's
+        // performance cores and with hyper-threading, so it is not always `cores - 1`.
+        assert_eq!(
+            g.worker_threads(),
+            horizon_threads::sizing::for_pool_with(false, horizon_threads::sizing::Pool::Jobs)
+        );
         // A manual count is the player's own choice, kept as asked.
         let manual = Graphics { workers: 3, ..g };
         assert_eq!(manual.worker_threads(), 3);

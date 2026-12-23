@@ -249,6 +249,12 @@ pub fn leave_reserved() {
     });
 }
 
+/// The physical cores among the CPUs this process may use, hyper-threads counted once.
+/// `None` where the topology isn't known.
+pub fn physical_cores() -> Option<usize> {
+    os::topology().map(|(cores, _)| cores.len())
+}
+
 /// Remove reserved CPUs only when at least one previously allowed CPU remains.
 #[cfg(any(target_os = "linux", windows, test))]
 fn narrowed(previous: &[usize], reserved: &[usize]) -> Option<Vec<usize>> {
