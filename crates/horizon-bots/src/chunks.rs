@@ -56,6 +56,8 @@ impl Cache {
         {
             return Ok(None);
         }
+        // `--reconnect` asks again in the run that kept them.
+        self.flush();
         let held: Vec<u64> = fs::read_dir(&self.dir)
             .map_err(|e| e.to_string())?
             .flatten()
