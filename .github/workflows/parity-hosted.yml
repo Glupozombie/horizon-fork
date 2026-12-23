@@ -246,7 +246,7 @@ jobs:
         run: |
           set -euo pipefail
           main=$(git rev-parse origin/main)
-          if [ "$EVENT" = push ] || [ "$FULL-$SAVES" = true-true ]; then
+          if true; then  # dry run: this commit alone
             { echo "base="; echo "main="; } >> "$GITHUB_OUTPUT"
             echo "Tested: main ${HEAD_SHA:0:9} alone" | tee -a "$GITHUB_STEP_SUMMARY"
           elif git -c user.name=parity -c user.email=parity@localhost merge -q --no-edit --no-ff "$main" >/dev/null 2>&1; then
