@@ -72,7 +72,10 @@ thread_local! {
 }
 
 /// Poses `bodies` against `models` on the frame pool.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the frame's shared reads, borrowed apart from the game"
+)]
 pub fn pose(
     models: &SkinModels,
     bodies: &[Body<'_>],
@@ -243,7 +246,7 @@ mod tests {
         let mobs: Vec<Mob> = ["husk", "cow", "villager", "spider", "sheep", "piglin"]
             .iter()
             .cycle()
-            .take(13)
+            .take(60)
             .enumerate()
             .map(|(i, name)| {
                 let kind = Arc::new(types.types[&format!("minecraft:{name}")].clone());

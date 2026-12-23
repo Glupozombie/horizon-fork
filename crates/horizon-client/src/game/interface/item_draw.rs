@@ -787,7 +787,7 @@ impl Game<'_> {
     ) {
         let mut sink = WorldSink {
             out,
-            light: horizon_client::mobs::held::item_hdr_light_level(hdr_light, light),
+            light: item_hdr_light_level(hdr_light, light),
             lights: (hdr_light == 0).then_some(lights),
             glint: self.glint(),
             tier: hdr_tier,
@@ -1384,7 +1384,11 @@ fn dropped_item_cull_box(position: glam::DVec3, camera: glam::DVec3) -> (glam::V
 /// The packed light of an item (sky low, block above it: `vertex_light`, entity.wgsl), its block
 /// light raised to what it glows with in HDR output.
 fn item_hdr_light(state: &ItemRenderState, light: u32) -> u32 {
-    horizon_client::mobs::held::item_hdr_light_level(state.hdr_light, light)
+    item_hdr_light_level(state.hdr_light, light)
+}
+
+fn item_hdr_light_level(hdr_light: u8, light: u32) -> u32 {
+    horizon_client::mobs::held::item_hdr_light_level(hdr_light, light)
 }
 
 #[cfg(test)]

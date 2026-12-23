@@ -86,7 +86,10 @@ pub struct HandItems<'a> {
 /// Both hands of an [`only_hands`] mob into `skin`, when each stack's model is a
 /// static one that draws posed. False leaves the hands to the game, and `skin`
 /// with part of them to take back.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a layer is drawn from: the mob, its light and hands, and the frame's items"
+)]
 pub(super) fn draw(
     mob: &Mob,
     alpha: f32,
