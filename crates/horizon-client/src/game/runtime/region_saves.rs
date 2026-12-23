@@ -428,7 +428,10 @@ impl Game<'_> {
     /// mods hear of their leave, each one's menu closes and they are saved), each is sent away as the server's
     /// own are, and its part of the level is written with its chunks on disk. A region the watchdog let go writes
     /// nothing.
-    #[cfg(test)]
+    ///
+    /// [`Game::stop_regions`] runs the two halves itself; this stays for the tests and as an internal a native mod
+    /// may declare.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) fn stop_region(&mut self) -> Result<()> {
         let autosave_err = self.stop_region_players();
         self.stop_region_level(autosave_err)
