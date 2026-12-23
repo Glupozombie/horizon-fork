@@ -2,7 +2,7 @@
 //! tab of the instance.
 use super::*;
 use crate::glass_ui::{self as ui, white};
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Weekday};
 use gpui::{img, Image, ObjectFit};
 use home_tabs::HomeTab;
 use horizon_launcher::server_list::{same_address, Server};
@@ -36,8 +36,17 @@ fn day_name(day: NaiveDate) -> String {
     match (Local::now().date_naive() - day).num_days() {
         0 => tr("Today").into(),
         1 => tr("Yesterday").into(),
-        2..=6 => day.format("%A").to_string(),
-        _ => day.format("%-d %B").to_string(),
+        2..=6 => tr(match day.weekday() {
+            Weekday::Mon => "Monday",
+            Weekday::Tue => "Tuesday",
+            Weekday::Wed => "Wednesday",
+            Weekday::Thu => "Thursday",
+            Weekday::Fri => "Friday",
+            Weekday::Sat => "Saturday",
+            Weekday::Sun => "Sunday",
+        })
+        .into(),
+        _ => glass_versions::published(&day.to_string(), ""),
     }
 }
 

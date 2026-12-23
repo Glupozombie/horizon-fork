@@ -553,27 +553,25 @@ impl Launcher {
     fn glass_settings_sections(&mut self, b: Built, cx: &mut Context<Self>) -> Vec<Div> {
         let t = self.theme;
         let n = 0;
-        let wardrobe = self.wardrobe_shown().then(|| {
-            index_row(
-                0,
-                tr("Wardrobe"),
-                None,
-                Some(
-                    button("settings-wardrobe", "Open", Kind::Secondary, &t)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.go(Page::Wardrobe);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-                &t,
-            )
-        });
+        // The pages the sidebar has no row for.
+        let page_row = |id: &'static str, name: &'static str, page: Page| {
+            let open = button(id, "Open", Kind::Secondary, &t).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.go(page);
+                    cx.notify();
+                },
+            ));
+            index_row(0, name, None, Some(open.into_any_element()), &t)
+        };
+        let wardrobe = (self.wardrobe_shown())
+            .then(|| page_row("settings-wardrobe", tr("Wardrobe"), Page::Wardrobe));
+        let versions = page_row("settings-versions", tr("Versions"), Page::Versions);
         let account = section(ACCOUNTS_SECTION)
             .child(self.glass_account(cx))
             .children(wardrobe);
         let updates = section(3)
             .child(self.update_tiles(b.horizon, b.horizon_action, b.launcher, b.launcher_action))
+            .child(versions)
             .child(index_row(
                 0,
                 tr("Install new versions automatically"),
