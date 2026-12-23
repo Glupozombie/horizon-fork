@@ -19,9 +19,6 @@ pub mod night;
 /// Pixelify Sans, bundled under the SIL Open Font License (`fonts/OFL-PixelifySans.txt`).
 pub const PIXEL: &str = "Pixelify Sans";
 
-/// The serif of the launcher's newspaper and map designs.
-pub const SERIF: &str = "Old Standard TT";
-
 /// The bundled font files.
 pub mod fonts {
     pub const GEIST_REGULAR: &[u8] = include_bytes!("../fonts/Geist-Regular.ttf");
@@ -31,11 +28,6 @@ pub mod fonts {
     pub const PIXEL_MEDIUM: &[u8] = include_bytes!("../fonts/PixelifySans-Medium.ttf");
     pub const PIXEL_SEMIBOLD: &[u8] = include_bytes!("../fonts/PixelifySans-SemiBold.ttf");
     pub const PIXEL_BOLD: &[u8] = include_bytes!("../fonts/PixelifySans-Bold.ttf");
-    /// Old Standard TT (SIL OFL 1.1, `fonts/OFL-OldStandard.txt`): the launcher's newspaper and
-    /// map designs.
-    pub const SERIF_REGULAR: &[u8] = include_bytes!("../fonts/OldStandard-Regular.ttf");
-    pub const SERIF_BOLD: &[u8] = include_bytes!("../fonts/OldStandard-Bold.ttf");
-    pub const SERIF_ITALIC: &[u8] = include_bytes!("../fonts/OldStandard-Italic.ttf");
     /// [`crate::night`]'s faces, cut from upstream's variable font by `tools/bake_bricolage.py`.
     pub const BRICOLAGE_REGULAR: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Regular.ttf");
     pub const BRICOLAGE_MEDIUM: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Medium.ttf");

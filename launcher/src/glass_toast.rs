@@ -1,5 +1,5 @@
-//! What the launcher just did, said for 4.2 s (the mockup's `say`): a small glass card at the
-//! window's top right that fades away over its last second.
+//! What the launcher just did, said for 4.2 s (the mockup's `say`): a small card at the window's
+//! top right.
 //!
 //! Any handler can say something, even one with only `&mut App`: the line waits here and the
 //! launcher's drain (every 80 ms) draws it, then lets it go.
@@ -26,12 +26,8 @@ pub(super) fn say(text: impl Into<String>) {
     *line = Some((text.into(), Instant::now(), n));
 }
 
-/// How long the line takes to fade away at the end of its time.
-const FADE: Duration = Duration::from_millis(900);
-
-/// The line still showing, its number, and how much of it is left to see (1, then down to 0
-/// over the last [`FADE`]).
-fn current() -> Option<(String, u64, f32)> {
+/// The line still showing, its number, and whether its time is up (it is fading out).
+fn current() -> Option<(String, u64, bool)> {
     let mut line = LINE.lock().unwrap_or_else(|e| e.into_inner());
     if line
         .as_ref()
@@ -39,25 +35,17 @@ fn current() -> Option<(String, u64, f32)> {
     {
         *line = None;
     }
-    line.as_ref().map(|l| {
-        let left = SHOWN.saturating_sub(l.1.elapsed());
-        let alpha = (left.as_secs_f32() / FADE.as_secs_f32()).clamp(0., 1.);
-        (l.0.clone(), l.2, alpha)
-    })
+    line.as_ref()
+        .map(|l| (l.0.clone(), l.2, l.1.elapsed() >= SHOWN))
 }
 
-/// `/Users/me/x` as `~/x`, as the mockup writes folders.
-pub(super) fn tilde(path: &Path) -> String {
-    let shown = path.display().to_string();
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && shown.starts_with(&home) => {
-            format!("~{}", &shown[home.len()..])
-        }
-        _ => shown,
-    }
+/// How far the line is in, 0 to 1: it fades in as it is said and out when its time is up, and
+/// a new line said while one fades out turns back from where it was.
+fn shown(leaving: bool) -> f32 {
+    crate::motion::toward("toast", !leaving, crate::motion::POP)
 }
 
-/// Opens `path` in the system's file manager (or its app), and says so.
+/// Opens `path` in the system's file manager (or its app).
 pub(super) fn open(cx: &mut App, path: &Path) {
     cx.open_with_system(path);
 }
@@ -65,34 +53,20 @@ pub(super) fn open(cx: &mut App, path: &Path) {
 impl Launcher {
     /// From the drain: whether the line changed (a new one, or the last one gone).
     pub(super) fn toast_tick(&mut self) -> bool {
-        // What a click did (a mod removed, a pack switched on...) shows in the list itself: the
-        // line saying so is dropped (the mods' in [`Self::mods_message_tick`]). Errors stay where they are.
-        fn take_ok<T>(note: &mut Option<Result<T, String>>) -> Option<T> {
-            match note.take() {
-                Some(Ok(v)) => Some(v),
-                other => {
-                    *note = other;
-                    None
-                }
-            }
-        }
-        take_ok(&mut self.game_packs.note);
-        take_ok(&mut self.world_packs.note);
-        take_ok(&mut self.screenshots.note);
-        take_ok(&mut self.worlds.done);
-        self.servers.note = None;
-        let line = current();
-        let now = line.as_ref().map(|l| l.1);
-        let changed = now != self.toast_seen;
-        self.toast_seen = now;
-        // While it fades, each drain draws it a little fainter.
-        changed || line.is_some_and(|l| l.2 < 1.)
+        let now = current();
+        let leaving = now.as_ref().is_some_and(|l| l.2);
+        let n = now.map(|l| l.1);
+        // A line fading out is drawn again so its fade starts on time, without a pointer move.
+        let changed = n != self.toast_seen || leaving;
+        self.toast_seen = n;
+        changed
     }
 
-    /// The toast: a small card that floats over every page and screen, then fades away.
+    /// The toast, over every page and screen.
     pub(super) fn toast_float(&self) -> Option<Div> {
         let t = self.theme;
-        let (said, n, alpha) = current()?;
+        let (said, _, leaving) = current()?;
+        let p = shown(leaving);
         let (toast, line) = if t.glass {
             let line = ui::text(13., FontWeight::NORMAL, ink::FULL).text_color(white(ink::FULL));
             (crate::glass::float(20.), line)
@@ -101,24 +75,19 @@ impl Launcher {
             (toast, text(theme::LABEL).text_color(t.ink))
         };
         Some(
-            // The clean look: a small card at the top right, under the top bar, that fades out.
             div()
                 .absolute()
-                .top(px(72.))
+                .top(px(24.))
                 .right(px(24.))
                 .max_w(px(420.))
-                .opacity(alpha)
                 .child(
                     toast
-                        .shadow_lg()
+                        .relative()
                         .px(px(16.))
                         .py(px(12.))
-                        .child(line.relative().child(said))
-                        .with_animation(
-                            ElementId::named_usize("toast", n as usize),
-                            crate::motion::eased(crate::motion::POP),
-                            |d, p| d.opacity(p).top(px(crate::motion::POP_RISE * (1. - p))),
-                        ),
+                        .opacity(p)
+                        .top(px(crate::motion::POP_RISE * (1. - p)))
+                        .child(line.relative().child(said)),
                 ),
         )
     }

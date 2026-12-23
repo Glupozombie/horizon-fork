@@ -579,7 +579,7 @@ impl Launcher {
             .gap(px(12.))
             .p(px(16.))
             .when(t.glass, |d| {
-                d.rounded(px(crate::design::r(horizon_theme::glass::radius::LARGE)))
+                d.rounded(px(horizon_theme::glass::radius::LARGE))
                     .bg(ui::white(0.04))
             })
             .when(!t.glass, |d| d.bg(t.well))
@@ -975,7 +975,7 @@ impl Launcher {
                     .children(glyph.map(|g| ui::icon(g, 12., color)))
                     .child(text_in(12., color).child(label))
             }));
-        let radius = crate::design::r(horizon_theme::glass::radius::CONTROL);
+        let radius = horizon_theme::glass::radius::CONTROL;
         let icons = div()
             .flex()
             .items_center()
@@ -1517,7 +1517,7 @@ impl Render for NoteTooltip {
 /// Text at `size` px in `color`, in the look's face.
 fn text_in(size: f32, color: Hsla) -> Div {
     div()
-        .font_family(crate::design::font())
+        .font_family(horizon_theme::glass::FONT)
         .text_size(px(size))
         .line_height(px((size * 1.4).round()))
         .text_color(color)

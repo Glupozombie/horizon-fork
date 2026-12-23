@@ -7,15 +7,12 @@
 //! 24 px blur has nothing finer), kept while the pages that drew them may still be on screen.
 use crate::scene::{Backdrop, Model};
 use gpui::{
-    canvas, div, prelude::*, px, rgb, AnyElement, Bounds, Corners, Div, Pixels, RenderImage, Size,
-    Window,
+    canvas, div, prelude::*, px, rgb, AnyElement, Bounds, Corners, Div, Pixels, RenderImage, Window,
 };
 use horizon_theme::glass::Glass;
 use horizon_theme::night::Night;
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// Logical pixels per texel of a plate's piece of backdrop.
@@ -63,8 +60,6 @@ struct Pieces {
     plain: bool,
     /// Solid plates' 1 px edge (an OLED theme's), opaque.
     edge: Option<u32>,
-    /// A design's own plate and menu colours ([`set_skin`]), drawn solid.
-    skin: Option<(u32, u32)>,
     /// Full-window backdrop images baked once per window size/look/generation.
     full_glass: Option<Arc<RenderImage>>,
     full_float: Option<Arc<RenderImage>>,
@@ -90,7 +85,6 @@ thread_local! {
         light: false,
         plain: false,
         edge: None,
-        skin: None,
         full_glass: None,
         full_float: None,
         full_size: (0., 0.),
@@ -110,23 +104,10 @@ pub fn set_plain(plain: bool, edge: Option<u32>) {
     });
 }
 
-/// A design's plate and menu colours: plates are drawn solid in them, with no glass behind. None
-/// for the glass look's own.
-pub fn set_skin(skin: Option<(u32, u32)>) {
-    PIECES.with_borrow_mut(|p| {
-        if p.skin != skin {
-            p.skin = skin;
-            p.generation += 1;
-        }
-    });
-}
-
 /// A solid plate's fill: the look's plate in the dark, white at a light plate's opacity in the
 /// light (the dark plate under the light look's dark text did not read).
 fn solid_fill(p: &Pieces, kind: Kind) -> gpui::Hsla {
-    if let Some((plate, float)) = p.skin {
-        rgb(if kind == Kind::Float { float } else { plate }).into()
-    } else if p.light {
+    if p.light {
         let a = if kind == Kind::Float {
             LIGHT_FLOAT
         } else {
@@ -142,7 +123,7 @@ impl Pieces {
     /// Plates drawn as a plain fill: the light look's, and performance mode's or an OLED theme's
     /// (`plain`), unless the look frosts its own painted sky (Taiga's light one too).
     fn solid(&self) -> bool {
-        self.skin.is_some() || (self.light || self.plain) && !self.look.own_sky
+        (self.light || self.plain) && !self.look.own_sky
     }
 
     /// Plates drawn as the light look's flat white pieces.
@@ -231,11 +212,6 @@ pub fn frost_done(Frosted(key, backdrop): Frosted) {
 
 /// The scene was built again (a new window size or tint), or the blur changed: plates take
 /// their pieces from this backdrop.
-/// How far below the top bar the pages' scroll area starts, so what scrolls up stops short of the
-/// bar instead of running into it. The pages' heads hold that much less above their titles, so
-/// nothing moves at rest.
-pub const CONTENT_INSET: f32 = 14.;
-
 pub fn set_backdrop(model: &Model, tint: Option<u32>, blur: f32, fast: bool) {
     let backdrop = Backdrop::new(model, blur as f64, fast);
     put_backdrop(backdrop, tint);
@@ -371,12 +347,6 @@ pub fn backdrop(kind: Kind, radius: f32) -> AnyElement {
     .into_any_element()
 }
 
-/// The frame's fill: the top bar and the rail, solid along the window's top and left edges (the
-/// look's plate in the dark, a light plate's white in the light).
-pub fn frame_fill() -> gpui::Hsla {
-    PIECES.with_borrow(|p| solid_fill(p, Kind::Glass))
-}
-
 /// A no-op paint marker: place inside content so a frame that paints that content acknowledges it,
 /// including non-glass themes. Cached scroll-layer replay skips paint, so this stays silent then.
 pub fn content_paint_ack() -> impl IntoElement {
@@ -387,28 +357,12 @@ pub fn content_paint_ack() -> impl IntoElement {
         .size_full()
 }
 
-/// A plate's 1 px edge: a design's or a theme's own (Hypr Neon's neon), else none: plates are
-/// surfaces without outlines.
-fn edge() -> gpui::Hsla {
-    PIECES.with_borrow(|p| match p.edge {
-        Some(edge) if !p.light || p.skin.is_some() => rgb(edge).into(),
-        _ => gpui::transparent_black(),
-    })
-}
-
-/// A `relative` div for a section of the page, on glass with `radius` corners.
+/// A `relative` div on the glass with `radius` corners: a section of the page, the sidebar, and
+/// what floats over the page (dialogs). No outline.
 pub fn plate(radius: f32) -> Div {
-    glass_plate(radius)
-}
-
-/// A `relative` div on the glass itself with `radius` corners: the pane under the launcher, the
-/// rail, and what floats over the page (popovers, dialogs).
-pub fn glass_plate(radius: f32) -> Div {
     div()
         .relative()
         .rounded(px(radius))
-        .border_1()
-        .border_color(edge())
         .child(backdrop(Kind::Glass, radius))
 }
 
@@ -417,8 +371,6 @@ pub fn float(radius: f32) -> Div {
     div()
         .relative()
         .rounded(px(radius))
-        .border_1()
-        .border_color(edge())
         .child(backdrop(Kind::Float, radius))
 }
 
@@ -518,18 +470,6 @@ fn paint(bounds: Bounds<Pixels>, kind: Kind, corners: Corners<Pixels>, window: &
     }
 }
 
-/// Records the size of the element it sits in (absolute, filling it).
-pub fn measure(into: Rc<Cell<Option<Size<Pixels>>>>) -> impl IntoElement {
-    canvas(
-        move |bounds, _, _| into.set(Some(bounds.size)),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 /// How many texels a piece `w` × `h` logical pixels has across and down.
 fn texels(w: f32, h: f32) -> (u32, u32) {
     (
@@ -541,6 +481,7 @@ fn texels(w: f32, h: f32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn generation() -> u32 {
         PIECES.with_borrow(|p| p.generation)
@@ -647,7 +588,7 @@ mod tests {
         });
 
         // Building plates and backdrops must not acknowledge content paint.
-        let _ = (plate(8.), glass_plate(8.), float(8.));
+        let _ = (plate(8.), float(8.));
 
         assert!(!PIECES.with_borrow(|p| p.painted));
         assert!(PIECES.with_borrow_mut(|p| take_retired(p).is_none()));

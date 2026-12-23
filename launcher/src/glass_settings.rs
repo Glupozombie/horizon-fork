@@ -123,7 +123,7 @@ pub(super) struct Built {
 
 /// A section's card (`hzl-glass rounded-[20px] p-2`).
 fn card() -> Div {
-    crate::glass::plate(crate::design::r(radius::PANEL))
+    crate::glass::plate(radius::PANEL)
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -144,7 +144,7 @@ fn section(i: usize) -> Div {
             .child(ui::icon(icon, 18., ui::color(ui::look().accent)))
             .child(
                 ui::text(17., FontWeight::SEMIBOLD, ink::FULL)
-                    .font_family(crate::design::display())
+                    .font_family(horizon_theme::glass::DISPLAY_FONT)
                     .child(tr(label).to_string()),
             ),
     )
@@ -158,7 +158,7 @@ fn tile(lead: AnyElement, title: String, note: String, action: AnyElement) -> Di
         .flex_col()
         .flex_1()
         .min_w(px(140.))
-        .rounded(px(crate::design::r(radius::LARGE)))
+        .rounded(px(radius::LARGE))
         .bg(white(0.045))
         .p(px(20.))
         .child(div().child(lead))
@@ -181,61 +181,24 @@ fn note(s: &str) -> Option<AnyElement> {
 }
 
 impl Launcher {
-    /// Discord and the project's links, which the rail's foot held: one quiet row of buttons.
-    fn about_links(&self, _cx: &mut Context<Self>) -> Div {
+    /// Discord and the project's links: one quiet row of buttons.
+    fn about_links(&self) -> Div {
+        let l = &self.links;
         let links = [
-            (
-                "about-discord",
-                tr("Discord"),
-                "discord",
-                self.links.discord.clone(),
-            ),
-            (
-                "about-sponsor",
-                tr("Sponsor"),
-                "favourite",
-                self.links.sponsor.clone(),
-            ),
-            (
-                "about-roadmap",
-                tr("Roadmap"),
-                "map",
-                self.links.roadmap.clone(),
-            ),
-            (
-                "about-docs",
-                tr("Documentation"),
-                "book",
-                self.links.docs.clone(),
-            ),
-            (
-                "about-website",
-                tr("Website"),
-                "globe-02",
-                self.links.website.clone(),
-            ),
+            ("about-discord", tr("Discord"), "discord", &l.discord),
+            ("about-roadmap", tr("Roadmap"), "map", &l.roadmap),
+            ("about-docs", tr("Documentation"), "book", &l.docs),
+            ("about-website", tr("Website"), "globe-02", &l.website),
         ];
-        let mut row = div().flex().flex_wrap().gap(px(8.)).px(px(12.)).py(px(12.));
+        let mut row = div().flex().flex_wrap().gap(px(8.)).p(px(12.));
         for (id, name, icon, url) in links {
-            if url.is_empty() {
-                continue;
+            if !url.is_empty() {
+                let url = url.clone();
+                row = row.child(
+                    ui::quiet_icon(id, Some(icon), name, 36., &self.theme)
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                );
             }
-            row = row.child(
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(36.))
-                    .px(px(14.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
-                    .bg(white(0.05))
-                    .hover(|s| s.bg(white(0.1)))
-                    .cursor_pointer()
-                    .child(ui::icon(icon, 16., white(ink::SOFT)))
-                    .child(ui::text(13.5, FontWeight::MEDIUM, ink::FULL).child(name))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
         }
         row
     }
@@ -261,7 +224,6 @@ impl Launcher {
         }
         let active = self.settings_marked;
         let page = sections.into_iter().nth(active);
-        let wide = true;
         let items: Vec<Stateful<Div>> = if searching {
             hits.iter()
                 .enumerate()
@@ -271,21 +233,12 @@ impl Launcher {
                         Some(row) => (tr(row).to_string(), Some(tr(label).to_string())),
                         None => (tr(label).to_string(), None),
                     };
-                    nav_item(
-                        format!("settings-hit-{k}"),
-                        icon,
-                        title,
-                        sub,
-                        false,
-                        wide,
-                        &t,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
+                    nav_item(format!("settings-hit-{k}"), icon, title, sub, false, &t).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.settings_open(i);
                             cx.notify();
-                        },
-                    ))
+                        }),
+                    )
                 })
                 .collect()
         } else {
@@ -300,7 +253,6 @@ impl Launcher {
                         title,
                         None,
                         i == active,
-                        wide,
                         &t,
                     )
                     .on_click(cx.listener(
@@ -313,47 +265,23 @@ impl Launcher {
                 .collect()
         };
         let field = self.settings_search_field(&query, cx);
-        let nav = if wide {
-            // The list floats beside the cards, with no card of its own.
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(220.))
-                .gap(px(4.))
-                .child(field.mb(px(6.)))
-                .when(!found, |d| {
-                    d.child(
-                        ui::text(13., FontWeight::NORMAL, ink::QUIET)
-                            .px(px(12.))
-                            .py(px(8.))
-                            .child(tr("No setting has that name.")),
-                    )
-                })
-                .children(items)
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w_full()
-                .gap(px(8.))
-                .child(field)
-                .child(
-                    crate::glass::plate(crate::design::r(radius::PANEL))
-                        .id("settings-nav-strip")
-                        .flex_none()
-                        .w_full()
-                        .flex_row()
-                        .overflow_x_scroll()
-                        .on_scroll(|_, _, cx| cx.stop_propagation())
-                        .gap(px(4.))
-                        .p(px(6.))
-                        .children(items),
+        // The list floats beside the cards, with no card of its own.
+        let nav = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(220.))
+            .gap(px(4.))
+            .child(field.mb(px(6.)))
+            .when(!found, |d| {
+                d.child(
+                    ui::text(13., FontWeight::NORMAL, ink::QUIET)
+                        .px(px(12.))
+                        .py(px(8.))
+                        .child(tr("No setting has that name.")),
                 )
-                .into_any_element()
-        };
+            })
+            .children(items);
         let page = if found {
             page
         } else {
@@ -373,38 +301,28 @@ impl Launcher {
                     ),
             )
         };
-        let pane = div()
-            .id("settings-pane")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.settings_pane)
-            .rounded(px(crate::design::r(radius::PANEL)))
-            .flex()
-            .flex_col()
-            .pb(px(8.))
-            .children(page);
-        let content = if wide {
+        let pane = crate::pad_nav::viewport_scope(
             div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(12.))
+                .id("settings-pane")
                 .flex_1()
-                .min_h_0()
-                .child(nav)
-                .child(pane)
-        } else {
-            div()
+                .min_w_0()
+                .h_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.settings_pane)
+                .rounded(px(radius::PANEL))
                 .flex()
                 .flex_col()
-                .gap(px(12.))
-                .flex_1()
-                .min_h_0()
-                .child(nav)
-                .child(pane)
-        };
+                .pb(px(8.))
+                .children(page),
+        );
+        let content = div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .flex_1()
+            .min_h_0()
+            .child(nav)
+            .child(pane);
         div()
             .flex()
             .flex_col()
@@ -420,7 +338,7 @@ impl Launcher {
                     .pr(px(48.))
                     .child(
                         ui::text(22., FontWeight::SEMIBOLD, ink::FULL)
-                            .font_family(crate::design::display())
+                            .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .child(tr("Settings").to_string()),
                     ),
             )
@@ -454,7 +372,7 @@ impl Launcher {
             "cancel-01",
             36.,
             18.,
-            crate::design::r(radius::CONTROL),
+            radius::CONTROL,
             false,
             &t,
         )
@@ -466,7 +384,7 @@ impl Launcher {
         // The dimming fades in and the page rises into place as Settings opens, and the other
         // way as it closes.
         let shown = p.clamp(0., 1.);
-        // Full screen: the whole window under the top bar, the content in a centred column.
+        // The whole window, the content in a centred column.
         let card = div()
             .id("settings-card")
             .occlude()
@@ -500,20 +418,17 @@ impl Launcher {
             .justify_center()
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
-            // Frosted glass over the page the player was on: the blurred sky laid partly over it,
-            // so the page shows through softened, then the dimming. Performance mode keeps only
-            // the dimming, as the mockup does.
-            .when(!self.settings.performance(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .opacity(shown)
-                        .child(ui::scrim_backdrop()),
-                )
-            })
+            // The blurred sky covers the page the player was on, then the dimming.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(self.theme.page)
+                    .opacity(shown)
+                    .child(ui::scrim_backdrop()),
+            )
             .child(
                 div()
                     .absolute()
@@ -610,11 +525,8 @@ impl Launcher {
             .bg(white(0.08))
             .child(ui::icon("computer", 21., white(0.8)))
             .into_any_element();
-        let wide = true;
         div()
             .flex()
-            .when(wide, |d| d.flex_row())
-            .when(!wide, |d| d.flex_col())
             .gap(px(8.))
             .child(tile(
                 self.horizon_mark(42.),
@@ -641,8 +553,7 @@ impl Launcher {
     fn glass_settings_sections(&mut self, b: Built, cx: &mut Context<Self>) -> Vec<Div> {
         let t = self.theme;
         let n = 0;
-        // The wardrobe is with the accounts in the diary designs, which have no bar for it.
-        let wardrobe = (crate::design::diary() && self.wardrobe_shown()).then(|| {
+        let wardrobe = self.wardrobe_shown().then(|| {
             index_row(
                 0,
                 tr("Wardrobe"),
@@ -776,7 +687,7 @@ impl Launcher {
                     &t,
                 ))
             })
-            .child(self.about_links(cx));
+            .child(self.about_links());
         vec![
             launcher,
             appearance,
@@ -823,18 +734,16 @@ impl Launcher {
 }
 
 /// An entry of the settings list: a section, or while searching a setting found (its section
-/// under it). The one being read is tinted with the accent, outlined in it and marked by a bar.
+/// under it). A soft fill marks the open one.
 pub(super) fn nav_item(
     id: String,
     icon: &'static str,
     title: String,
     sub: Option<String>,
     on: bool,
-    wide: bool,
     t: &Theme,
 ) -> Stateful<Div> {
     let id = SharedString::from(id);
-    let accent = ui::look().accent;
     let soft = ui::look().accent_soft;
     let d = div()
         .id(id.clone())
@@ -842,25 +751,23 @@ pub(super) fn nav_item(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(if wide { 12. } else { 8. }))
-        .min_h(px(if wide { 40. } else { 34. }))
+        .gap(px(12.))
+        .min_h(px(40.))
         .py(px(if sub.is_some() { 6. } else { 0. }))
-        .px(px(if wide { 12. } else { 10. }))
-        .rounded(px(crate::design::r(radius::ROW)))
+        .px(px(12.))
+        .rounded(px(radius::ROW))
         .cursor_pointer()
-        .font_family(crate::design::font())
+        .font_family(horizon_theme::glass::FONT)
         .text_size(px(14.))
         .active(|s| s.bg(white(0.1)));
     let d = if on {
-        // The clean look: a soft fill marks the section, no outline or bar.
-        let _ = accent;
         d.bg(white(0.08))
             .font_weight(FontWeight::MEDIUM)
             .text_color(white(ink::FULL))
     } else {
         d.text_color(white(0.7))
             .hover(|s| s.text_color(white(ink::FULL)))
-            .child(ui::hover_edge(&id, crate::design::r(radius::ROW), 0.06))
+            .child(ui::hover_edge(&id, radius::ROW, 0.06))
     };
     let d = d
         .child(
@@ -904,11 +811,11 @@ impl Launcher {
             .pl(px(12.))
             .pr(px(6.))
             .cut_straight()
-            .rounded(px(crate::design::r(radius::ROW)))
+            .rounded(px(radius::ROW))
             .bg(white(if focused { 0.11 } else { 0.06 }))
-            .child(ui::back_edge(crate::design::r(radius::ROW), 0.))
+            .child(ui::back_edge(radius::ROW, 0.))
             .cursor_text()
-            .font_family(crate::design::font())
+            .font_family(horizon_theme::glass::FONT)
             .text_size(px(14.))
             .child(ui::icon(
                 "search-01",

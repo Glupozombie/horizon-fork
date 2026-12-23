@@ -116,7 +116,7 @@ pub(super) fn outdated_banner(minecraft: &str) -> Div {
         .gap(px(12.))
         .px(px(14.))
         .py(px(12.))
-        .rounded(px(crate::design::r(radius::ROW)))
+        .rounded(px(radius::ROW))
         .bg(danger.opacity(0.14))
         .border_1()
         .border_color(warn.opacity(0.65))
@@ -331,15 +331,6 @@ impl Launcher {
                 cx.notify();
             }),
         );
-        let wide = true;
-        let page_title = ui::page_head(
-            tr("Versions"),
-            tr(
-                "Horizon's Nightly builds, newest first. Your worlds live in the game \
-                folder, so removing a version never touches them.",
-            ),
-        )
-        .mb_0();
         let auto_switch = div()
             .flex()
             .flex_none()
@@ -350,28 +341,7 @@ impl Launcher {
                     .child(tr("Install new versions automatically")),
             )
             .child(auto);
-        let head = if wide {
-            div()
-                .flex()
-                .flex_row()
-                .items_end()
-                .justify_between()
-                .gap(px(20.))
-                .child(page_title)
-                .child(auto_switch)
-                // The diary designs' pages start at the window's edge.
-                .when(crate::design::diary(), |d| d.pt(px(16.)))
-                .mb(px(28.))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(16.))
-                .child(page_title.w_full())
-                .child(auto_switch)
-                .mb(px(28.))
-        };
+        let head = div().flex().justify_end().mb(px(28.)).child(auto_switch);
         // The space they take and Import a game build (not in the mockup): a quiet line above
         // the list.
         let import: AnyElement = if self.importing_build {
@@ -478,7 +448,7 @@ impl Launcher {
         }
         // The list's own states sit in a card, readable on any sky; a failure says it plainly.
         let state_card = |text_: String, retry: bool, cx: &mut Context<Self>| {
-            crate::glass::plate(crate::design::r(radius::PANEL))
+            crate::glass::plate(radius::PANEL)
                 .flex()
                 .flex_col()
                 .items_start()
@@ -600,7 +570,7 @@ impl Launcher {
                     );
                     // The head on the panel; opened, the warning banner (for outdated versions)
                     // and every build of this Minecraft version in a darker fold below it.
-                    crate::glass::plate(crate::design::r(radius::MODAL))
+                    crate::glass::plate(radius::MODAL)
                         .flex()
                         .flex_col()
                         .cut_straight()
@@ -616,7 +586,7 @@ impl Launcher {
                                     .gap(px(10.))
                                     .p(px(20.))
                                     .bg(gpui::black().opacity(0.25))
-                                    .rounded_b(px(crate::design::r(radius::MODAL)))
+                                    .rounded_b(px(radius::MODAL))
                                     .when(*outdated, |d| d.child(outdated_banner(minecraft)))
                                     .children(builds.iter().enumerate().map(|(k, &i)| {
                                         self.glass_build_card(
@@ -644,7 +614,7 @@ impl Launcher {
                     .pt(px(14.))
                     .pb(px(4.))
                     .child(keyboard(
-                        crate::glass::float(crate::design::r(radius::ROW))
+                        crate::glass::float(radius::ROW)
                             .id("versions-outdated-hint")
                             .flex()
                             .items_center()
@@ -811,7 +781,7 @@ impl Launcher {
             .as_ref()
             .filter(|(e, _)| e == tag)
             .map(|(_, e)| download_error(e));
-        crate::glass::plate(crate::design::r(radius::PANEL))
+        crate::glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -1017,7 +987,7 @@ impl Launcher {
             "delete-02",
             36.,
             17.,
-            crate::design::r(radius::CONTROL),
+            radius::CONTROL,
             false,
             &t,
         );
@@ -1184,22 +1154,6 @@ impl Launcher {
 }
 
 impl Launcher {
-    /// The tag Home's "What's new" opens: the played build's, else the newest with notes.
-    pub(super) fn whats_new_tag(&self) -> Option<String> {
-        let Load::Ready(list) = &self.releases else {
-            return None;
-        };
-        let has = |r: &&Release| crate::glass_home_tabs::patch_notes(&r.body).is_some();
-        let played = self
-            .selected()
-            .filter(|_| self.selected_instance().is_some_and(|i| i.java.is_none()));
-        list.iter()
-            .filter(has)
-            .find(|r| Some(&r.tag) == played)
-            .or_else(|| list.iter().filter(has).find(|r| r.nightly.is_some()))
-            .map(|r| r.tag.clone())
-    }
-
     /// A card's "What's new" toggle and, opened, its notes by section. None without notes.
     fn glass_whats_new(
         &self,

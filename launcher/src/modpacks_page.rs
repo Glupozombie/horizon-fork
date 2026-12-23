@@ -221,27 +221,9 @@ impl Launcher {
         self.start_client(tag, Some(pack_id));
     }
 
-    /// Looks for other launchers' modpacks on a thread: their folders can be slow to read.
-    fn scan_found_packs(&mut self) {
-        if self.found_scanning {
-            return;
-        }
-        self.found_scanning = true;
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            use horizon_launcher::sources::{Folders, Os};
-            let found = Folders::current()
-                .map(|f| modpacks::found_on_this_computer(Os::current(), &f))
-                .unwrap_or_default();
-            let _ = tx.send(Msg::FoundPacks(found));
-        });
-    }
-
-    /// Reads the imported packs, once (the sidebar and the Modpacks tab both show them), and
-    /// looks again for other launchers' modpacks.
+    /// Reads the imported packs, once (the sidebar and the Modpacks tab both show them).
     pub(super) fn load_packs(&mut self) {
         if self.packs_loaded.is_none() {
-            self.scan_found_packs();
             self.registry_packs = horizon_pack::list();
             self.reload_instances();
             // On a thread: a pack's reports and carried mods can be tens of thousands of files,

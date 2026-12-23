@@ -10,28 +10,17 @@ use horizon_theme::glass::{ink, radius};
 
 impl Launcher {
     pub(super) fn glass_account(&mut self, cx: &mut Context<Self>) -> Div {
-        let wide = true;
         // Signed out, "who plays" would only repeat the Microsoft card's call to sign in.
         if self.accounts.selected().is_none() {
             return div().child(self.glass_microsoft_card(cx).w_full());
         }
         let left = self.glass_who_plays();
         let right = self.glass_microsoft_card(cx);
-        if wide {
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(8.))
-                .child(left.flex_1().min_w(px(280.)).p(px(20.)))
-                .child(right.flex_none().w(px(360.)))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(left.w_full().min_w_0().p(px(20.)))
-                .child(right.w_full())
-        }
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(left.flex_1().min_w(px(280.)).p(px(20.)))
+            .child(right.flex_none().w(px(360.)))
     }
 
     /// The player now.
@@ -64,9 +53,9 @@ impl Launcher {
                 .gap(px(10.))
                 .child(
                     div()
-                        .font_family(crate::design::display())
+                        .font_family(horizon_theme::glass::DISPLAY_FONT)
                         .font_weight(FontWeight::SEMIBOLD)
-                        // A compact summary: the top bar and the account rows name the
+                        // A compact summary: the sidebar and the account rows name the
                         // player too, so this is no page headline.
                         .text_size(px(22.))
                         .line_height(px(28.))
@@ -136,11 +125,11 @@ impl Launcher {
                         .h(px(48.))
                         .w_full()
                         .mt(px(24.))
-                        .rounded(px(crate::design::r(radius::ROW)))
+                        .rounded(px(radius::ROW))
                         .bg(gpui::white())
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
-                        .font_family(crate::design::font())
+                        .font_family(horizon_theme::glass::FONT)
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(gpui::rgb(0x100a1f))
@@ -170,7 +159,7 @@ impl Launcher {
             .child(
                 div()
                     .mt(px(20.))
-                    .font_family(crate::design::display())
+                    .font_family(horizon_theme::glass::DISPLAY_FONT)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(22.))
                     .line_height(px(27.5))

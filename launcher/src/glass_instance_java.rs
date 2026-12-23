@@ -39,9 +39,9 @@ impl Launcher {
                     .items_center()
                     .h(px(32.))
                     .px(px(12.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .rounded(px(radius::CONTROL))
                     .cursor_pointer()
-                    .font_family(crate::design::font())
+                    .font_family(horizon_theme::glass::FONT)
                     .text_size(px(13.))
                     .when(on, |d| {
                         d.bg(white(fill::BUTTON_HOVER))
@@ -155,7 +155,11 @@ impl Launcher {
         section(
             tr("Minecraft version").into(),
             Some(filters),
-            div().flex().flex_col().child(field).child(list),
+            div()
+                .flex()
+                .flex_col()
+                .child(field)
+                .child(crate::pad_nav::viewport_scope(list)),
         )
     }
 
@@ -268,7 +272,7 @@ impl Launcher {
                 .flex_none()
                 .gap(px(12.))
                 .p(px(16.))
-                .rounded(px(crate::design::r(radius::POPOVER)))
+                .rounded(px(radius::POPOVER))
                 .bg(warn.opacity(0.1))
                 .child(ui::icon("information-circle", 20., warn))
                 .child(

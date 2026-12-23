@@ -25,8 +25,6 @@ mod console;
 mod console_page;
 mod cull;
 mod datapacks_page;
-mod design;
-mod designs;
 mod developer_play;
 mod export_page;
 mod frame;
@@ -44,7 +42,7 @@ mod glass_instance;
 mod glass_instance_java;
 mod glass_instance_versions;
 mod glass_mod_states;
-mod glass_palette;
+mod glass_resume;
 mod glass_settings;
 mod glass_sheet;
 mod glass_shot_blur;
@@ -80,7 +78,6 @@ mod multiplayer_page;
 mod native_consent;
 mod native_log_page;
 mod native_registry_consent;
-mod nav_strip;
 mod new_instance;
 mod notes_cache;
 mod owner_page;
@@ -182,7 +179,7 @@ impl Page {
     /// own button.
     const ALL: [(Page, &'static str, &'static str); 7] = [
         (Page::Play, "Home", "home"),
-        (Page::Mods, "Browse", "package"),
+        (Page::Mods, "Mods", "package"),
         (Page::Servers, "Servers", "server"),
         (Page::Wardrobe, "Wardrobe", "user"),
         (Page::Shop, "Shop", "bag"),
@@ -194,10 +191,8 @@ impl Page {
     /// `wardrobe` (`Launcher::wardrobe_shown`).
     fn in_top_bar(wardrobe: bool) -> impl Iterator<Item = (Page, &'static str, &'static str)> {
         Self::ALL.into_iter().filter(move |(page, ..)| match page {
-            // Settings has its own button, the Shop opens from the Wardrobe, and versions are
-            // chosen in an instance's settings.
-            Page::Settings | Page::Shop | Page::Versions => false,
-            Page::Wardrobe => wardrobe,
+            Page::Settings => false,
+            Page::Wardrobe | Page::Shop => wardrobe,
             _ => true,
         })
     }
@@ -288,8 +283,6 @@ struct Launcher {
     rubber: glide::Rubber,
     /// The instance sheet's body.
     sheet_scroll: Scrollbar,
-    /// The top bar's page tabs, including their horizontal overflow controls.
-    nav_strip: nav_strip::NavStrip,
     /// The glass Settings page's own scroll: the open section beside their list.
     settings_pane: gpui::ScrollHandle,
     /// The glass Settings page's search, its focus and whether it has it.
@@ -446,8 +439,6 @@ struct Launcher {
     native_tools_install: Option<(String, Option<String>, native_mods::BackUp)>,
     /// The native mods the build under way (or the last one) was given (`native_build.rs`).
     native_built_mods: Vec<String>,
-    /// Where truncating texts were laid out, for their full-text hover labels (`glass_ui::cut`).
-    rooms: glass_ui::Rooms,
     /// What each installed native build was made from, by version. A build's version names its
     /// contents, so an entry never goes stale.
     native_builds:
@@ -475,14 +466,14 @@ struct Launcher {
     language_menu: bool,
     /// The top bar's quick switch of who plays (`switch_page.rs`).
     account_menu: bool,
-    /// Home's instance menu (the clean look's switcher, where the rail was) is open.
+    /// The glass sidebar's menu of instances is open (`glass_home.rs`).
     instance_menu: bool,
-    /// The glass sidebar's ⋮ menu (`frame.rs`).
-    row_menu: frame::RowMenu,
     /// The instance sheet's open section (`glass_sheet.rs`).
     sheet_tab: glass_sheet::SheetTab,
     /// The glass look's colours for the player's accent (`horizon_theme::glass`).
     look: horizon_theme::glass::Glass,
+    /// The colour the instance gives it (`Launcher::instance_tint`).
+    tint: Option<u32>,
     /// Where the mouse went down to close a menu by pressing outside it, so that the
     /// same press, ending on the menu's own button, doesn't open it again.
     menu_closed_at: Option<Point<Pixels>>,
@@ -542,13 +533,9 @@ struct Launcher {
     servers: servers_page::Servers,
     /// Its Friends over the internet panel (`internet.rs`).
     internet: internet::Internet,
-    /// The window's own focus, so Tab reaches the controls when nothing else has the keyboard.
-    /// The palette (⌘K), while open (`glass_palette`).
-    palette: Option<glass_palette::Palette>,
-    /// The palette just closed, drawn on while it eases out.
-    palette_leaving: Option<glass_palette::Palette>,
     /// The toast last drawn (`glass_toast`), by its number.
     toast_seen: Option<u64>,
+    /// The window's own focus, so Tab reaches the controls when nothing else has the keyboard.
     root_focus: FocusHandle,
     /// Microsoft accounts (accounts.json), the sign-in under way and what it last showed.
     accounts: Accounts,
@@ -637,20 +624,13 @@ struct Launcher {
     prepare_job: Option<backend::prepare_job::Preparation>,
     /// The download under way as first seen (when, files done), for the time left.
     download_seen: Option<(Instant, usize)>,
-    /// The tab open under Home's hero (`home_tabs.rs`).
+    /// The tab Home has open (`home_tabs.rs`).
     home_tab: home_tabs::HomeTab,
-    /// Home's bottom panel shows its open tab's view; shut, only the tab row (the clean look).
-    home_panel_open: bool,
     /// The list row under the pointer in Home's glass tabs (a world, a server): it shows its
     /// actions then.
     list_hover: Option<SharedString>,
     /// A Home list row's ⋯ menu, while open, and whether its Delete… was clicked once.
     list_menu: Option<(SharedString, bool)>,
-    /// The size of Home's tab strip, measured as it is laid out: the glass panel's plate cuts
-    /// its corner around it.
-    home_strip: std::rc::Rc<std::cell::Cell<Option<gpui::Size<Pixels>>>>,
-    /// Where Home's bottom panel starts, in the window, as last laid out.
-    home_panel_top: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     /// The selected instance's mods, for Home's Mods tab (`instance_mods.rs`).
     instance_mods: instance_mods::InstanceMods,
     /// Debug-build previews of the native mod states (`glass_mod_states.rs`).
@@ -683,10 +663,6 @@ struct Launcher {
     pack_busy: bool,
     pack_log: VecDeque<String>,
     pack_error: Option<String>,
-    /// Other launchers' modpacks on this computer, offered above the imported ones, and whether
-    /// the scan for them runs now.
-    found_packs: Vec<horizon_launcher::other_launchers::Found>,
-    found_scanning: bool,
     /// The game starting now plays this pack's profile (its work folder).
     starting_pack: Option<std::path::PathBuf>,
     /// The folder of the instance a start is preparing, while `starting_client` is set.

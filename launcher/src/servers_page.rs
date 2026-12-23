@@ -247,7 +247,7 @@ pub(super) struct Servers {
     busy: Option<String>,
     job_log: VecDeque<String>,
     problem: Option<Problem>,
-    pub(super) note: Option<String>,
+    note: Option<String>,
     pub(super) create: Option<Create>,
     creating: bool,
     config: Option<Value>,
@@ -1062,11 +1062,7 @@ impl Launcher {
                             | Field::AddPlayer
                             | Field::DeleteServer
                     ),
-                    |d| {
-                        d.h(px(36.))
-                            .px(px(12.))
-                            .rounded(px(crate::design::r(radius::CONTROL)))
-                    },
+                    |d| d.h(px(36.)).px(px(12.)).rounded(px(radius::CONTROL)),
                 )
                 // The instance dialog's are the large `FIELD_LG`: 48 px, 15 px text, white at 6 %,
                 // 10 % while typed in.
@@ -1090,7 +1086,7 @@ impl Launcher {
                 .when(f == Field::AccentHex, |d| {
                     d.h(px(36.))
                         .px(px(12.))
-                        .rounded(px(crate::design::r(radius::CONTROL)))
+                        .rounded(px(radius::CONTROL))
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                 })

@@ -28,7 +28,7 @@ impl Launcher {
         let open_folder = |id: &'static str, empty: bool| {
             let folder = folder.clone();
             let button = if empty {
-                ui::empty_button(id, "folder-01", tr("Open folder"))
+                ui::quiet_icon(id, Some("folder-01"), tr("Open folder"), 38., &t)
             } else {
                 ui::quiet(id, tr("Open folder"), 36., &t)
             };
@@ -61,16 +61,24 @@ impl Launcher {
                             .flex()
                             .gap(px(8.))
                             .child(
-                                ui::empty_button(
+                                ui::quiet_icon(
                                     "instance-mods-find",
-                                    "search-01",
+                                    Some("search-01"),
                                     tr("Find Mods"),
+                                    38.,
+                                    &t,
                                 )
                                 .on_click(find_mods(cx)),
                             )
                             .child(
-                                ui::empty_button("instance-mods-add", "plus-sign", tr("Add Mods"))
-                                    .on_click(add_mods(cx)),
+                                ui::quiet_icon(
+                                    "instance-mods-add",
+                                    Some("plus-sign"),
+                                    tr("Add Mods"),
+                                    38.,
+                                    &t,
+                                )
+                                .on_click(add_mods(cx)),
                             )
                             .child(open_folder("instance-mods-folder", true)),
                     ),
@@ -460,7 +468,7 @@ impl Launcher {
                 },
             )),
         };
-        ui::list_row(key, hovered, hover, &t)
+        ui::list_row_static(key, hovered, hover, &t)
             .a11y_name(row.name.clone())
             .child(select)
             .child(div().flex_none().opacity(dim).child(icon))
@@ -486,7 +494,7 @@ impl Launcher {
                     .relative()
                     .flex()
                     .items_center()
-                    .rounded(px(crate::design::r(radius::CONTROL))),
+                    .rounded(px(radius::CONTROL)),
             )
             .child(menu)
             .text_color(white(1.))
@@ -513,9 +521,10 @@ impl Launcher {
             .as_deref()
             .and_then(|id| left_out.iter().find(|l| l.id == id));
         let refused = self.instance_mods.refused.get(&row.file);
+        // Off and ready are the toggle's to say: only something to act on is written.
         let (word, color) = match id.as_deref() {
             _ if row.missing => (tr("File missing"), ui::warn()),
-            _ if !row.on => (tr("Off"), white(ink::QUIET)),
+            _ if !row.on => return div(),
             _ if row.error.is_some() => (tr("Failed"), ui::danger()),
             _ if !row.missing_deps.is_empty() => (tr("Missing dependency"), ui::warn()),
             // The game refuses to load it.
@@ -523,7 +532,7 @@ impl Launcher {
             None if self.instance_mods.unchecked.contains(&row.file) => {
                 (tr("Unchecked"), white(ink::QUIET))
             }
-            None => (tr("Ready"), ui::live()),
+            None => return div(),
             // The last build left it out: the card above says why, with Switch off.
             Some(_) if left.is_some() => (tr("Left out"), ui::warn()),
             Some(id) if mine && self.native_failed_mods.iter().any(|f| f == id) => {
@@ -541,12 +550,8 @@ impl Launcher {
             }
             Some(_) if unbuilt.is_none() => (tr("Reading the mods…"), white(ink::QUIET)),
             Some(_) if unbuilt == Some(true) => (tr("Needs build"), ui::warn()),
-            Some(_) => (tr("Ready"), ui::live()),
+            Some(_) => return div(),
         };
-        // Off and Ready are the toggle's to say: only something to act on is written.
-        if word == tr("Off") || word == tr("Ready") {
-            return div();
-        }
         let shown = div()
             .flex()
             .flex_none()
@@ -605,7 +610,7 @@ impl Launcher {
                 .items_center()
                 .h(px(28.))
                 .px(px(8.))
-                .rounded(px(crate::design::r(radius::SMALL)))
+                .rounded(px(radius::SMALL))
                 .cursor_pointer()
                 .bg(facts.color().opacity(if open { 0.2 } else { 0. }))
                 .hover(|s| s.bg(white(0.07)))
@@ -679,7 +684,7 @@ impl Launcher {
             "more-vertical",
             32.,
             18.,
-            crate::design::r(radius::SMALL),
+            radius::SMALL,
             open,
             &t,
         )
@@ -910,7 +915,6 @@ fn forget_missing_result(result: Result<bool, String>, name: &str) -> Result<(),
     }
 }
 
-/// Find mods: the Mods page, to add some to this instance.
 /// Add Mods: mod files picked from disk, copied into the selected instance.
 fn add_mods(cx: &mut Context<Launcher>) -> Listener<ClickEvent> {
     Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -967,6 +971,7 @@ impl Launcher {
     }
 }
 
+/// Find mods: the Mods page, to add some to this instance.
 fn find_mods(cx: &mut Context<Launcher>) -> Listener<ClickEvent> {
     Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
         this.go(Page::Mods);
@@ -998,12 +1003,7 @@ impl Launcher {
         if !mine || (self.native_error.is_none() && self.native_worlds.is_none()) {
             return None;
         }
-        // The tab the strip has open, not the one asked for: right after startup that is
-        // Overview, which the glass look doesn't have, and Installed mods is open with the card
-        // in it (#25695) -- once its list is drawn; while it is read, or when it isn't there to
-        // read, the tab shows no card and this one stays.
-        let shown = self.home_tab_list(cx).into_iter().map(|(tab, _)| tab);
-        let open = crate::glass_home_tabs::open_tab(shown, self.home_tab);
+        let open = self.open_home_tab(cx);
         let m = &self.instance_mods;
         if !notice_above_tabs(open, m.fresh && !m.list.is_empty()) {
             return None;
@@ -1011,7 +1011,7 @@ impl Launcher {
         let card = self.native_build(cx)?;
         // Its own id, so its buttons are never the same elements as a card drawn elsewhere.
         Some(
-            crate::glass::plate(crate::design::r(radius::PANEL))
+            crate::glass::plate(radius::PANEL)
                 .id("glass-build-notice")
                 .p(px(20.))
                 .child(card),

@@ -263,7 +263,7 @@ fn fold(
         .flex()
         .flex_col()
         .cut_straight()
-        .rounded(px(crate::design::r(radius::ROW)))
+        .rounded(px(radius::ROW))
         .when(warn, |d| {
             d.border_1().border_color(ui::warn().opacity(0.65))
         })
@@ -280,7 +280,9 @@ fn fold(
                     .bg(gpui::black().opacity(0.25))
                     // Inside the frame's outline, when it has one.
                     .rounded_b(px(radius::ROW - if warn { 1. } else { 0. }))
-                    .child(list.bg(gpui::transparent_black())),
+                    .child(crate::pad_nav::viewport_scope(
+                        list.bg(gpui::transparent_black()),
+                    )),
             )
         })
 }
@@ -426,7 +428,7 @@ impl Launcher {
                     .gap(px(16.))
                     .px(px(16.))
                     .py(px(10.))
-                    .rounded(px(crate::design::r(radius::ROW)))
+                    .rounded(px(radius::ROW))
                     .opacity(0.45)
                     .child(version_choice_text(title, badge, note).flex_1())
                     .child(tick(false, soft));

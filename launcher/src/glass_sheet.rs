@@ -79,7 +79,6 @@ impl SheetTab {
     }
 }
 
-/// The dialog's largest size: Settings' own.
 /// The section list's width.
 const CATS: f32 = 200.;
 
@@ -99,7 +98,7 @@ fn group(title: Option<SharedString>, rows: Div) -> Div {
                 .flex_col()
                 .p(px(2.))
                 .rounded(px(14.))
-                .bg(white(0.04)),
+                .bg(white(0.03)),
         )
 }
 
@@ -275,7 +274,7 @@ impl Launcher {
                     .min_w_0()
                     .child(
                         div()
-                            .font_family(crate::design::display())
+                            .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(26.))
                             .line_height(px(32.))
@@ -295,7 +294,7 @@ impl Launcher {
                     "cancel-01",
                     36.,
                     18.,
-                    crate::design::r(radius::CONTROL),
+                    radius::CONTROL,
                     false,
                     &t,
                 )
@@ -308,7 +307,7 @@ impl Launcher {
                 }),
             );
 
-        // The settings list's entries, on a plate of their own as Settings draws them.
+        // The sections, as Settings lists its own.
         let changes = self.sheet_changes();
         let cats = div()
             .flex()
@@ -326,7 +325,6 @@ impl Launcher {
                     tr(label).to_string(),
                     None,
                     each == tab,
-                    true,
                     &t,
                 )
                 .when(unsaved, |d| {
@@ -365,7 +363,7 @@ impl Launcher {
                     .gap(px(3.))
                     .child(
                         div()
-                            .font_family(crate::design::display())
+                            .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(19.))
                             .line_height(px(23.))
@@ -505,7 +503,7 @@ impl Launcher {
             .child(buttons.flex_none());
 
         // Full window, as Settings is: a centred column over the frosted scene, the sections
-        // on the left and the open one on its own glass panel.
+        // on the left.
         let sheet = div()
             .id("instance-sheet")
             .occlude()
@@ -545,16 +543,8 @@ impl Launcher {
                 .justify_center()
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .when(!self.settings.performance(), |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .child(ui::scrim_backdrop()),
-                    )
-                })
+                .bg(self.theme.page)
+                .child(ui::scrim_backdrop())
                 .child(
                     div()
                         .absolute()
@@ -597,7 +587,7 @@ impl Launcher {
             .bg(ui::scrim().opacity(0.4))
             .occlude()
             .child(
-                ui::dialog_plate(crate::design::r(radius::MODAL))
+                ui::dialog_plate(radius::MODAL)
                     .id("discard-prompt")
                     .occlude()
                     .flex()
@@ -612,7 +602,7 @@ impl Launcher {
                             .gap(px(6.))
                             .child(
                                 div()
-                                    .font_family(crate::design::display())
+                                    .font_family(horizon_theme::glass::DISPLAY_FONT)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(18.))
                                     .text_color(white(ink::FULL))

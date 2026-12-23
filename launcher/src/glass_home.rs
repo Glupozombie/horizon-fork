@@ -1,20 +1,15 @@
-//! Home's head in the glass look (the mockup's `HomeView`, `launcher-views.tsx`): the instance's
-//! edition, its icon and name, how long it was played, then Play with its menu, the version, the
-//! instance's mods and its folders, and joining a friend on the right. Dark appearance only.
+//! Play and the instance menu of the glass look, both in its sidebar (`frame.rs`), and the notices
+//! over Home.
 use super::*;
 use crate::glass_ui::{self as ui, white};
 use gpui::deferred;
 use horizon_theme::glass::{fill, ink, radius};
 
 const MOD_SCAN_BUSY_LABEL: &str = "Reading the mods";
-
-/// Why Home's version chip carries the Outdated warning treatment.
-enum OutdatedChip {
-    /// Known earlier Minecraft version (e.g. `"26.3"`).
-    Minecraft(String),
-    /// Retained listed legacy release without Minecraft metadata in a grouped catalog.
-    Legacy,
-}
+/// Play's height, its corners and its lettering.
+const PLAY: f32 = 52.;
+const PLAY_RADIUS: f32 = 18.;
+const PLAY_TEXT: f32 = 18.;
 
 /// The Version menu's state (Home's picker).
 #[derive(Default)]
@@ -24,258 +19,10 @@ pub(super) struct PickerState {
 }
 
 impl Launcher {
-    /// The head: what Home shows above its tabs. `tag`: the Horizon version it plays (empty for a
-    /// Java instance); `prepared`: whether that version's files are ready.
-    pub(super) fn glass_home_head(
-        &mut self,
-        tag: &str,
-        prepared: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let java = self.selected_instance().and_then(|i| i.java.clone());
-        // The clean look: Play and its menu, nothing else. The folder and instance settings are
-        // in the menu; friends join through the Servers page.
-        let actions = div()
-            .mt(px(32.))
-            .flex()
-            .items_center()
-            .child(self.play_group(tag, prepared || java.is_some(), cx));
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .pt(px(64. - crate::glass::CONTENT_INSET))
-            .child(motion::enter(
-                ElementId::named_usize("home-title", self.switches),
-                1,
-                self.home_title(cx),
-            ))
-            .child(motion::enter(
-                ElementId::named_usize("home-actions", self.switches),
-                3,
-                actions,
-            ))
-            .children(self.prepare_notice(cx).map(|notice| notice.mt(px(12.))))
-            .children(self.held_notice(cx).map(|notice| notice.mt(px(12.))))
-            .children(
-                self.client_error
-                    .clone()
-                    .map(|error| play_notice(error, &self.theme).mt(px(12.))),
-            )
-    }
-
-    /// The instance's icon and its name in Bricolage: together the instance switcher. A click
-    /// opens the menu of the player's instances, with New instance at its foot.
-    fn home_title(&mut self, cx: &mut Context<Self>) -> Div {
-        let Some(instance) = self.selected_instance().cloned() else {
-            return div();
-        };
-        let cut = ui::cut(
-            cx,
-            &self.rooms,
-            "home-title",
-            &instance.name,
-            crate::design::display(),
-            44.,
-            FontWeight::SEMIBOLD,
-        );
-        let whats_new = self.whats_new_link(cx);
-        let open = self.instance_menu;
-        let switcher = div()
-            .id("home-switcher")
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .min_w_0()
-            .pr(px(12.))
-            .rounded(px(crate::design::r(radius::LARGE)))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if this.closed_by_this_press(event) {
-                    return;
-                }
-                this.instance_menu = !this.instance_menu;
-                cx.notify();
-            }))
-            .child(self.glass_instance_icon(&instance, 56.))
-            .child(
-                div()
-                    .id("home-title")
-                    .relative()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(crate::design::display())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(44.))
-                    .line_height(px(48.))
-                    .text_color(white(ink::FULL))
-                    // A long name is cut at the header's width: the whole of it on hover.
-                    .when(cut, |d| d.tooltip(ui::tip(instance.name.clone())))
-                    .child(ui::room(&self.rooms, "home-title".into()))
-                    .child(instance.name),
-            )
-            .child(
-                ui::icon("arrow-down-01", 22., white(ink::QUIET)).with_transformation(
-                    gpui::Transformation::rotate(gpui::radians(if open {
-                        std::f32::consts::PI
-                    } else {
-                        0.
-                    })),
-                ),
-            );
-        div()
-            .mt(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .min_w_0()
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .child(switcher)
-                    .children(self.instance_menu_popover(cx)),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.))
-                    .children(self.version_badge(cx))
-                    .children(whats_new),
-            )
-    }
-
-    /// A Horizon instance's Minecraft version label (`"26.4 · Latest"` or `"26.3 · Dec 13"`) and,
-    /// when it plays an outdated build (an earlier Minecraft version or a listed legacy untagged
-    /// release in a grouped catalog), the warning reason.
-    fn minecraft_chip(
-        &self,
-        instance: &horizon_launcher::instances::Instance,
-    ) -> Option<(String, Option<OutdatedChip>)> {
-        if instance.java.is_some() {
-            return None;
-        }
-        let Load::Ready(releases) = &self.releases else {
-            return None;
-        };
-        let newest = releases
-            .iter()
-            .find(|r| r.nightly.is_some() && !r.prerelease);
-        let tag = instance
-            .version
-            .as_deref()
-            .or_else(|| self.version_of(instance).map(String::as_str))
-            .or_else(|| newest.map(|r| r.tag.as_str()))?;
-        let grouped = horizon_launcher::version_groups::groups(releases);
-        let build = releases.iter().find(|r| r.tag == tag);
-        if let Some(minecraft) = self.minecraft_of_tag(tag) {
-            let when = match build {
-                Some(build) if newest.is_some_and(|n| n.tag == build.tag) => {
-                    tr("Latest").to_string()
-                }
-                Some(build) => glass_versions::published(&build.date, ""),
-                None => horizon_launcher::nightly::published(tag)
-                    .map(|(date, _)| glass_versions::published(&date, ""))
-                    .unwrap_or_else(|| self.version_label(tag)),
-            };
-            let outdated = grouped
-                .as_ref()
-                .filter(|g| g.current.minecraft != minecraft)
-                .map(|_| OutdatedChip::Minecraft(minecraft.to_owned()));
-            return Some((format!("{minecraft} · {when}"), outdated));
-        }
-        if grouped.is_some() && build.is_some() {
-            return Some((self.sheet_version(instance), Some(OutdatedChip::Legacy)));
-        }
-        None
-    }
-
-    /// What the instance plays, beside its name: the Minecraft version (and build day), quiet; or,
-    /// when that build is outdated, a warning chip with the reason that opens the instance's
-    /// installation settings.
-    pub(super) fn version_badge(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let instance = self.selected_instance()?.clone();
-        let (label, outdated) = match self.minecraft_chip(&instance) {
-            Some((label, outdated)) => (label, outdated),
-            None => (self.sheet_version(&instance), None),
-        };
-        let id = SharedString::from("home-version");
-        let warn = ui::warn();
-        let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if let Some(i) = this.selected_instance().cloned() {
-                this.open_instance_sheet(i, glass_sheet::SheetTab::Installation);
-            }
-            cx.notify();
-        });
-        let chip = div()
-            .id(id.clone())
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .h(px(32.))
-            .px(px(12.))
-            .rounded(px(crate::design::r(radius::CONTROL)))
-            .cursor_pointer()
-            .border_1()
-            .font_family(crate::design::font())
-            .text_size(px(13.5))
-            .on_click(open);
-        Some(match outdated {
-            Some(reason) => {
-                let tip = match reason {
-                    OutdatedChip::Minecraft(version) => trf(
-                        "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.",
-                        &[("version", &version)],
-                    ),
-                    OutdatedChip::Legacy => format!(
-                        "{} — {}",
-                        tr("Outdated · Unsupported"),
-                        tr("Change the version in instance settings"),
-                    ),
-                };
-                track_hover(
-                    chip.bg(ui::danger().opacity(0.20))
-                        .border_color(warn.opacity(0.85))
-                        .text_color(white(ink::FULL))
-                        .child(ui::icon("information-circle", 16., warn).relative())
-                        .child(div().relative().child(label))
-                        .child(div().relative().child(glass_versions::outdated_tag()))
-                        .tooltip(ui::tip(tip)),
-                    id,
-                )
-            }
-            None => track_hover(
-                chip.when(crate::design::active(), |d| d.px_0())
-                    .text_color(white(ink::SOFT))
-                    .child(ui::hover_edge(
-                        &id,
-                        crate::design::r(radius::CONTROL),
-                        fill::HOVER,
-                    ))
-                    .child(div().relative().child(label))
-                    .tooltip(ui::tip(tr("Change the version in instance settings"))),
-                id,
-            ),
-        })
-    }
-
-    /// The instance switcher's menu: every Horizon instance, the chosen one ticked, then New
+    /// The menu under the sidebar's name: the player's instances, the chosen one ticked, then New
     /// instance.
-    fn instance_menu_popover(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        self.instance_menu_at(64., false, cx)
-    }
-
-    /// The instance menu, `top` px under its button (or, negative, that far above its foot),
-    /// from its left edge or (`right`) its right.
-    pub(super) fn instance_menu_at(
+    pub(super) fn glass_instance_menu(
         &mut self,
-        top: f32,
-        right: bool,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         if !self.instance_menu {
@@ -319,7 +66,7 @@ impl Launcher {
                     .gap(px(12.))
                     .h(px(48.))
                     .px(px(10.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .rounded(px(radius::CONTROL))
                     .cursor_pointer()
                     .hover(|s| s.bg(white(0.07)))
                     .child(icon)
@@ -335,6 +82,7 @@ impl Launcher {
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.instance_menu = false;
+                        this.home_tab = home_tabs::HomeTab::Overview;
                         this.select_instance(&picked);
                         cx.notify();
                     })),
@@ -350,82 +98,14 @@ impl Launcher {
                 }),
             ),
         ));
-        // The diary designs have no search.
-        if !crate::design::diary() {
-            menu = menu.child(
-                ui::text(12., FontWeight::NORMAL, ink::FAINT)
-                    .px(px(10.))
-                    .pt(px(8.))
-                    .pb(px(4.))
-                    .child(trf(
-                        "Press {keys} to find any instance or command",
-                        &[(
-                            "keys",
-                            if cfg!(target_os = "macos") {
-                                "⌘K"
-                            } else {
-                                "Ctrl K"
-                            },
-                        )],
-                    )),
-            );
-        }
-        let at = div().absolute();
-        let at = if top < 0. {
-            at.bottom(px(-top))
-        } else {
-            at.top(px(top))
-        };
-        let at = if right { at.right_0() } else { at.left_0() };
-        Some(deferred(at.child(menu)))
-    }
-
-    /// Browse's instance picker: where installs go, the same menu as Home's title.
-    pub(super) fn browse_instance_picker(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let instance = self.selected_instance().cloned()?;
-        let open = self.instance_menu;
-        let button = div()
-            .id("browse-instance")
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .h(px(36.))
-            .pl(px(6.))
-            .pr(px(12.))
-            .rounded(px(crate::design::r(radius::CONTROL)))
-            .cursor_pointer()
-            .when(open, |d| d.bg(white(fill::ROW_HOVER)))
-            .hover(|s| s.bg(white(fill::ROW_HOVER)))
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if this.closed_by_this_press(event) {
-                    return;
-                }
-                this.instance_menu = !this.instance_menu;
-                cx.notify();
-            }))
-            .child(self.glass_instance_icon(&instance, 24.))
-            .child(
-                ui::text(14., FontWeight::MEDIUM, ink::FULL)
-                    .max_w(px(220.))
-                    .truncate()
-                    .child(instance.name.clone()),
-            )
-            .child(ui::icon("arrow-down-01", 16., white(ink::QUIET)));
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .child(button)
-                .children(self.instance_menu_at(44., true, cx)),
-        )
+        Some(deferred(div().absolute().top(px(8.)).left_0().child(menu)))
     }
 
     /// Play and its ⋯ menu (`PlayGroup`): Stop while the game runs, Update when the launcher's
     /// version has a newer one, the progress while preparing, updating or starting.
     pub(super) fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let shape = crate::design::play_shape();
-        let accent = ui::color(shape.fill.unwrap_or(self.look.accent));
+        let accent = ui::color(self.look.accent);
         let state = self.selected_game_state();
         let any_game_active = !matches!(state, SelectedGameState::Idle);
         let is_selected_running = matches!(state, SelectedGameState::SelectedRunning { .. });
@@ -555,7 +235,7 @@ impl Launcher {
         // What is drawn on the accent takes its own ink (white on the default violet), in the
         // light look too, where `white` is the page's dark ink; Stop and the other-instance
         // status pill sit on a quiet fill.
-        let on_accent = ui::color(shape.ink.unwrap_or(self.look.on_accent));
+        let on_accent = ui::color(self.look.on_accent);
         let glyph = if is_quiet_game && busy.is_none() {
             white(ink::FULL)
         } else {
@@ -570,8 +250,8 @@ impl Launcher {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(shape.height))
-                .rounded(px(shape.radius))
+                .size(px(PLAY))
+                .rounded(px(PLAY_RADIUS))
                 .cursor_pointer()
                 // Only a highlight under the pointer: no button at rest.
                 .hover(|s| s.bg(white(fill::ROW_HOVER)))
@@ -632,13 +312,11 @@ impl Launcher {
             .relative()
             .flex()
             .items_center()
-            .flex_none()
-            // At least the mockup's width, wider when the label needs it ("Prepare & play",
-            // "Sign in to play", a long translation).
-            .min_w(px(shape.width))
-            .h(px(shape.height))
+            .flex_1()
+            .min_w(px(150.))
+            .h(px(PLAY))
             .cut_straight()
-            .rounded(px(shape.radius));
+            .rounded(px(PLAY_RADIUS));
         let body = |label: SharedString, icon: &'static str| {
             div()
                 .flex()
@@ -647,10 +325,10 @@ impl Launcher {
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
-                .px(px(shape.height * 0.375))
+                .px(px(PLAY * 0.375))
                 .whitespace_nowrap()
-                .font_family(shape.font)
-                .text_size(px(shape.size))
+                .font_family(horizon_theme::glass::DISPLAY_FONT)
+                .text_size(px(PLAY_TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
                 // The glyph leans into the press while the pointer is on Play, and eases back
                 // when it leaves.
@@ -658,7 +336,7 @@ impl Launcher {
                     &SharedString::from("play"),
                     div().id("play-glyph").flex().flex_none().child(ui::icon(
                         icon,
-                        shape.size + 2.,
+                        PLAY_TEXT + 2.,
                         glyph,
                     )),
                     |d, t| d.left(px(3. * t)),
@@ -669,7 +347,7 @@ impl Launcher {
         let group = match busy {
             Some((label, progress)) => base
                 .bg(accent.opacity(0.35))
-                .child(ui::filled(shape.radius, progress.unwrap_or(0.), accent))
+                .child(ui::filled(PLAY_RADIUS, progress.unwrap_or(0.), accent))
                 .child(
                     ui::tabular(div())
                         .relative()
@@ -679,20 +357,22 @@ impl Launcher {
                         .px(px(16.))
                         .whitespace_nowrap()
                         .text_color(on_accent)
-                        .font_family(shape.font)
-                        .text_size(px((shape.size - 2.).min(22.)))
+                        .font_family(horizon_theme::glass::DISPLAY_FONT)
+                        .text_size(px(PLAY_TEXT - 2.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(play_busy_caption(&label, progress)),
                 ),
-            None if is_selected_running => base.bg(white(0.14)).child(
+            None if is_selected_running => base.bg(white(0.14)).child(keyboard_home_inside(
                 body(tr("Stop").into(), "stop")
                     .id("play")
+                    .rounded(px(PLAY_RADIUS))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.stop_client();
                         cx.notify();
                     })),
-            ),
+                glyph,
+            )),
             None if other_game.is_some() => {
                 let (phase, label, _) = other_game.unwrap();
                 let dot_tone = match phase {
@@ -713,7 +393,7 @@ impl Launcher {
                             .justify_center()
                             .gap(px(10.))
                             .px(px(18.))
-                            .font_family(crate::design::font())
+                            .font_family(horizon_theme::glass::FONT)
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_default()
@@ -798,7 +478,7 @@ impl Launcher {
                         }))
                     }
                     // No account here owns the game: the button says "Sign in to play", so a
-                    // press signs in, as the top bar's Sign in with Microsoft does.
+                    // press signs in.
                     (None, PlayPress::Nothing) if owner == Some(false) => {
                         main.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.picker.open = false;
@@ -808,8 +488,10 @@ impl Launcher {
                     }
                     (None, PlayPress::Nothing) => main.opacity(0.5).cursor_default(),
                 };
-                // The clean look: one flat accent fill.
-                base.bg(accent).text_color(on_accent).child(main)
+                (base.bg(accent).text_color(on_accent)).child(keyboard_home_inside(
+                    main.rounded(px(PLAY_RADIUS)),
+                    on_accent,
+                ))
             }
         };
         // Ready to play: the accent's glow comes up under the pointer, a press dims it.
@@ -817,7 +499,6 @@ impl Launcher {
         let group = group
             .id("play-group")
             .group("play-glyph")
-            .when(shape.grow, |d| d.flex_1())
             .when(primary, |d| {
                 d.hover(|s| s.opacity(0.9)).active(|s| s.opacity(0.82))
             });
@@ -829,7 +510,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(8.))
-            .when(shape.grow, |d| d.w_full())
+            .w_full()
             .child(group)
             .child(more);
         // Don't attach the preparation's Stop to an unrelated download's
@@ -849,26 +530,11 @@ impl Launcher {
         }
         wrap
     }
-
-    /// "What's new" beside the version button: the Versions page with the played build's notes
-    /// open.
-    fn whats_new_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let tag = self.whats_new_tag()?;
-        Some(
-            hero_button("home-whats-new", "sparkles", tr("What's new").into()).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.whats_new_open = Some(std::iter::once(tag.clone()).collect());
-                    this.go(Page::Versions);
-                    cx.notify();
-                }),
-            ),
-        )
-    }
 }
 
 pub(super) fn play_notice(message: String, t: &Theme) -> Div {
     let copied = message.clone();
-    crate::glass::plate(crate::design::r(radius::PANEL))
+    crate::glass::plate(radius::PANEL)
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -920,17 +586,17 @@ fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Sta
             .h(px(40.))
             .pl(px(14.))
             .pr(px(16.))
-            .rounded(px(crate::design::r(radius::CONTROL)))
+            .rounded(px(radius::CONTROL))
             .bg(white(fill::BUTTON))
             .cursor_pointer()
-            .font_family(crate::design::font())
+            .font_family(horizon_theme::glass::FONT)
             .text_size(px(14.))
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(white(ink::BODY))
             .hover(|s| s.text_color(white(ink::FULL)))
             .active(|s| s.bg(white(0.18)))
-            .child(ui::hover_edge(&id, crate::design::r(radius::CONTROL), 0.06))
+            .child(ui::hover_edge(&id, radius::CONTROL, 0.06))
             .child(
                 ui::icon(icon, 18., white(ink::STRONG))
                     .group_hover(group, |s| s.text_color(white(ink::FULL)))

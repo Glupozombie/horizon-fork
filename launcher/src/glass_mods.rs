@@ -18,10 +18,8 @@ use super::*;
 use crate::glass_ui::{self as ui, white};
 use horizon_theme::glass::{ink, radius};
 
-/// The project card's width (`lg:grid-cols-[minmax(0,1fr)_360px]`), and beside a diary design's
-/// column.
-const DETAIL: f32 = 360.;
-const DETAIL_BESIDE: f32 = 288.;
+/// The project card's width, beside the list.
+const DETAIL: f32 = 288.;
 
 impl Launcher {
     /// The search's placeholder: the registry's count when it is listed whole.
@@ -55,80 +53,13 @@ impl Launcher {
     }
 
     pub(super) fn glass_mods_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
         let instance = self
             .selected_instance()
             .map_or_else(|| "Horizon".to_owned(), |i| i.name.clone());
-        let head = ui::page_head(
-            tr("Mods"),
-            trf(
-                "Everything you install goes into {instance}.",
-                &[("instance", &instance)],
-            ),
-        )
-        .pt_0()
-        .mb_0();
-        let open = self.mods.kind;
-        let active = KINDS.iter().position(|(k, _, _)| *k == open).unwrap_or(0);
-        let items: Vec<_> = KINDS
-            .into_iter()
-            .map(|(kind, label, _)| {
-                small_tab(format!("mods-tab-{label}").into(), label, kind == open, &t)
-                    .child(tr(label).to_string())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.mods_set_kind(kind);
-                        cx.notify();
-                    }))
-            })
-            .collect();
-        let tabs = ui::pill_strip(
-            "mods-kinds",
-            active,
-            32.,
-            0.,
-            div().flex().flex_none().items_center().gap(px(4.)),
-            items,
-        )
-        .flex_none();
-        // One layout at every width: the details stay beside the list.
-        let wide = true;
-        // The diary designs have the kinds with the tabs they belong to, and the instance beside.
-        let header = if crate::design::diary() {
-            div().h(px(16.))
-        } else if wide {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(20.))
-                .pt(px(40. - crate::glass::CONTENT_INSET))
-                .mb(px(28.))
-                // The page has no title now: its kinds lead on the left.
-                .child(tabs)
-                .child(head.min_w_0())
-                .child(div().flex_1())
-                .children(self.browse_instance_picker(cx))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(16.))
-                .pt(px(40. - crate::glass::CONTENT_INSET))
-                .mb(px(28.))
-                .child(head.w_full().min_w_0())
-                .child(
-                    tabs.id("mods-kind-tabs")
-                        .w_full()
-                        .overflow_x_scroll()
-                        .on_scroll(|_, _, cx| cx.stop_propagation()),
-                )
-        };
-
         // A project's own page replaces the two cards, as before.
         if let Some(project) = self.mods_project_page(cx) {
-            return div().flex().flex_col().child(header).child(
-                crate::glass::plate(crate::design::r(radius::PANEL))
+            return div().flex().flex_col().child(
+                crate::glass::plate(radius::PANEL)
                     .p(px(20.))
                     .children(self.mods_busy_plate())
                     .child(project),
@@ -183,7 +114,7 @@ impl Launcher {
             .children(self.mods_filters_body(cx))
             .children(self.mods_target_line(cx))
             .children(self.mods_left_out_note());
-        let list = crate::glass::plate(crate::design::r(radius::PANEL))
+        let list = crate::glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .flex_1()
@@ -192,38 +123,27 @@ impl Launcher {
             .child(toolbar)
             .child(self.glass_mods_list(cx));
         // The card stays in view as the list scrolls (`lg:sticky lg:top-0`, `sticky.rs`).
-        let detail = (!self.mods_alone())
+        let detail = (!self.narrow())
             .then(|| self.glass_mod_detail(&instance, cx))
             .flatten();
         let detail = detail.map(|d| {
             let down = self.mods_sticky.offset(&self.content_scroll.handle);
             d.flex_none()
-                .when(wide, |d| {
-                    let width = if crate::design::diary() {
-                        DETAIL_BESIDE
-                    } else {
-                        DETAIL
-                    };
-                    d.w(px(width)).top(px(down))
-                })
-                .when(!wide, |d| d.w_full())
+                .w(px(DETAIL))
+                .top(px(down))
                 .child(self.mods_sticky.panel())
         });
         let cards = div()
             .relative()
             .flex()
-            .when(wide, |d| d.flex_row().items_start().gap(px(10.)))
-            .when(!wide, |d| d.flex_col().gap(px(10.)))
+            .items_start()
+            .gap(px(10.))
             .child(self.mods_sticky.row(&self.content_scroll.handle))
             .child(list)
             .children(detail);
 
         // What the mockup doesn't have, as cards under the two.
-        let card = |inner: Div| {
-            crate::glass::plate(crate::design::r(radius::PANEL))
-                .p(px(20.))
-                .child(inner)
-        };
+        let card = |inner: Div| crate::glass::plate(radius::PANEL).p(px(20.)).child(inner);
         let mut more: Vec<Div> = Vec::new();
         more.extend(self.mods_busy_plate().into_iter().map(card));
         if self.mods.kind == PackKind::Modpack {
@@ -233,7 +153,7 @@ impl Launcher {
             more.push(card(self.github_panel(cx)));
         }
         more.extend(self.mods_installed_list(cx).map(card));
-        div().flex().flex_col().child(header).child(cards).child(
+        div().flex().flex_col().child(cards).child(
             div()
                 .flex()
                 .flex_col()
@@ -372,7 +292,7 @@ impl Launcher {
                 .m(px(8.))
                 .px(px(14.))
                 .py(px(12.))
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .child(ui::dot(ui::Tone::Warn).mt(px(6.)))
                 .child(
                     div()
@@ -421,7 +341,7 @@ impl Launcher {
                 .child(line);
             return self.glass_mods_pagination(div().flex().flex_col().child(line), cx);
         }
-        let alone = self.mods_alone();
+        let alone = self.narrow();
         let picked = (self.mods.picked_project())
             .filter(|_| !alone)
             .map(|p| p.id);
@@ -645,10 +565,10 @@ impl Launcher {
                                 .min_w(px(32.))
                                 .h(px(32.))
                                 .px(px(8.))
-                                .rounded(px(crate::design::r(radius::CONTROL)))
+                                .rounded(px(radius::CONTROL))
                                 .bg(ui::paper())
                                 .text_color(ui::on_paper())
-                                .font_family(crate::design::font())
+                                .font_family(horizon_theme::glass::FONT)
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(label),
@@ -907,7 +827,7 @@ impl Launcher {
         }
         let open = p.clone();
         Some(
-            crate::glass::plate(crate::design::r(radius::PANEL))
+            crate::glass::plate(radius::PANEL)
                 .flex()
                 .flex_col()
                 .p(px(24.))
@@ -915,7 +835,7 @@ impl Launcher {
                 .child(
                     div()
                         .mt(px(20.))
-                        .font_family(crate::design::display())
+                        .font_family(horizon_theme::glass::DISPLAY_FONT)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(24.))
                         .line_height(px(30.))
@@ -1080,15 +1000,6 @@ impl Launcher {
         }
         section
     }
-}
-
-/// The mockup's `Tabs` at size `sm`: 32 px, 13 px, white at 12 % on the open one.
-/// A tab of the Mods page's small strips: a [`ui::pill_tab`] 32 tall at 13 px.
-fn small_tab(id: SharedString, label: &'static str, open: bool, t: &theme::Theme) -> Stateful<Div> {
-    ui::pill_tab(id, tr(label), open, 32., t)
-        .flex_none()
-        .gap(px(6.))
-        .text_size(px(13.))
 }
 
 /// One project's kind, for a Modrinth result's second word (`Resource pack`).

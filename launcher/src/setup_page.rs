@@ -419,7 +419,7 @@ impl Setup {
                     );
             }
         }
-        glass_ui::dialog_plate(crate::design::r(horizon_theme::glass::radius::MODAL))
+        glass_ui::dialog_plate(horizon_theme::glass::radius::MODAL)
             .w(px(560.))
             .p(px(32.))
             .flex()

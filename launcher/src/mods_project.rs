@@ -605,11 +605,11 @@ impl Launcher {
                 .gap(px(8.))
                 .h(px(44.))
                 .px(px(14.))
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .bg(white(if open { fill::FIELD_FOCUS } else { fill::FIELD }))
                 .hover(|s| s.bg(white(fill::FIELD_FOCUS)))
                 .cursor_pointer()
-                .font_family(crate::design::font())
+                .font_family(horizon_theme::glass::FONT)
                 .text_size(px(14.))
                 .text_color(white(ink::FULL)),
             &self.theme,
@@ -1445,7 +1445,7 @@ impl Launcher {
         let current = &gallery[shot];
         // The plate's own.
         let corners = if glass_ui::on() {
-            crate::design::r(horizon_theme::glass::radius::PANEL)
+            horizon_theme::glass::radius::PANEL
         } else {
             0.
         };

@@ -29,12 +29,6 @@ fn tone(status: &Status) -> Tone {
 
 impl Launcher {
     pub(super) fn glass_servers_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let head = glass_ui::page_head(
-            tr("Servers"),
-            tr(
-                "Host a world for your friends with buttons and no commands. The same program runs on a rented server too.",
-            ),
-        );
         // The mockup always shows a server: the open one, else the first.
         if self.servers.open.is_none() {
             if let Some(first) = self.servers.list.first() {
@@ -60,7 +54,7 @@ impl Launcher {
             .gap(px(10.))
             .child(self.glass_server_list(cx))
             .children(open.is_some().then(|| self.glass_addresses(&status, cx)));
-        let mut page = div().flex().flex_col().child(head).child(
+        let mut page = div().flex().flex_col().child(
             div()
                 .flex()
                 .items_start()
@@ -214,10 +208,10 @@ impl Launcher {
                     .justify_center()
                     .h(px(44.))
                     .px(px(28.))
-                    .rounded(px(crate::design::r(radius::LARGE)))
+                    .rounded(px(radius::LARGE))
                     .bg(ui::color(look.accent))
                     .text_color(ui::color(look.on_accent))
-                    .font_family(crate::design::font())
+                    .font_family(horizon_theme::glass::FONT)
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
@@ -235,7 +229,7 @@ impl Launcher {
             });
         }
 
-        let mut glass = glass::plate(crate::design::r(radius::PANEL))
+        let mut glass = glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .p(px(24.))
@@ -268,7 +262,7 @@ impl Launcher {
                             .child(
                                 div()
                                     .truncate()
-                                    .font_family(crate::design::display())
+                                    .font_family(horizon_theme::glass::DISPLAY_FONT)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(43.5))
                                     .line_height(px(43.5))
@@ -321,7 +315,7 @@ impl Launcher {
                 .min_h(px(44.))
                 .px(px(16.))
                 .py(px(6.))
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .bg(white(fill::ROW_HOVER))
                 .children(dot.map(|c| div().flex_none().size(px(7.)).rounded_full().bg(c)))
                 .child(
@@ -418,7 +412,7 @@ impl Launcher {
                 .gap(px(8.))
                 .h(px(320.))
                 .p(px(24.))
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .bg(gpui::black().opacity(0.25))
                 .child(ui::icon("computer-terminal-01", 22., white(ink::NOTE)))
                 .child(
@@ -447,7 +441,7 @@ impl Launcher {
                 .h(px(320.))
                 .p(px(16.))
                 .overflow_y_scroll()
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .bg(gpui::black().opacity(0.25))
                 .font_family(theme::MONO)
                 .text_size(px(12.))
@@ -503,7 +497,7 @@ impl Launcher {
                     .h(px(44.))
                     .pl(px(16.))
                     .pr(px(6.))
-                    .rounded(px(crate::design::r(radius::ROW)))
+                    .rounded(px(radius::ROW))
                     .bg(white(if focused {
                         fill::FIELD_FOCUS
                     } else {
@@ -531,7 +525,7 @@ impl Launcher {
             .min_h(px(220.))
             .px(px(24.))
             .py(px(28.))
-            .rounded(px(crate::design::r(radius::ROW)))
+            .rounded(px(radius::ROW))
             .bg(white(0.03))
             .child(ui::icon("computer", 32., white(ink::DIM)))
             .child(
@@ -544,7 +538,7 @@ impl Launcher {
         if let Some(p) = self.servers.problem.clone() {
             card = card.child(glass_home_lists::danger_line(p.message).relative());
         }
-        glass::plate(crate::design::r(radius::PANEL))
+        glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .p(px(16.))
@@ -565,10 +559,7 @@ impl Launcher {
     /// server folder.
     fn glass_server_list(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let mut list = glass::plate(crate::design::r(radius::PANEL))
-            .flex()
-            .flex_col()
-            .p(px(8.));
+        let mut list = glass::plate(radius::PANEL).flex().flex_col().p(px(8.));
         let row = |id: SharedString, current: bool| {
             let d = div()
                 .id(id)
@@ -579,7 +570,7 @@ impl Launcher {
                 .w_full()
                 .px(px(12.))
                 .py(px(10.))
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .cursor_pointer();
             if current {
                 d.bg(white(fill::SELECTED))
@@ -708,7 +699,7 @@ impl Launcher {
                 .mt(px(4.)),
             );
         let internet = self.glass_internet(port, cx);
-        let mut card = glass::plate(crate::design::r(radius::PANEL))
+        let mut card = glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .gap(px(24.))
@@ -802,7 +793,7 @@ impl Launcher {
             Tab::Backups => self.backups_tab(status, cx),
             _ => self.players_tab(dir, status, cx),
         };
-        glass::plate(crate::design::r(radius::PANEL))
+        glass::plate(radius::PANEL)
             .mt(px(10.))
             .flex()
             .flex_col()
@@ -843,7 +834,7 @@ impl Launcher {
             );
         }
         Some(
-            glass::plate(crate::design::r(radius::PANEL))
+            glass::plate(radius::PANEL)
                 .mt(px(10.))
                 .flex()
                 .flex_col()
@@ -989,7 +980,7 @@ impl Launcher {
                     .items_center()
                     .justify_center()
                     .size(px(36.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .rounded(px(radius::CONTROL))
                     .cursor_pointer()
                     .hover(|s| s.bg(white(fill::BUTTON)))
                     .child(ui::icon(icon, 16., white(ink::FULL))),
@@ -1009,7 +1000,7 @@ impl Launcher {
             .items_center()
             .gap(px(4.))
             .p(px(4.))
-            .rounded(px(crate::design::r(radius::LARGE)))
+            .rounded(px(radius::LARGE))
             .bg(white(0.04))
             .child(step("less", "minus-sign", value - 1, cx))
             .child(

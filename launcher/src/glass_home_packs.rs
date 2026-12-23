@@ -31,7 +31,7 @@ impl Launcher {
             .id("packs")
             .flex()
             .flex_col()
-            .rounded(px(crate::design::r(radius::ROW)))
+            .rounded(px(radius::ROW))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(white(fill::ROW_HOVER)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_packs(paths.paths().to_vec());
@@ -82,12 +82,24 @@ impl Launcher {
                                 .flex()
                                 .gap(px(8.))
                                 .child(
-                                    ui::empty_button("packs-find", "search-01", find_label)
-                                        .on_click(find()),
+                                    ui::quiet_icon(
+                                        "packs-find",
+                                        Some("search-01"),
+                                        find_label,
+                                        38.,
+                                        &t,
+                                    )
+                                    .on_click(find()),
                                 )
                                 .child(
-                                    ui::empty_button("packs-add", "plus-sign", add_label)
-                                        .on_click(add()),
+                                    ui::quiet_icon(
+                                        "packs-add",
+                                        Some("plus-sign"),
+                                        add_label,
+                                        38.,
+                                        &t,
+                                    )
+                                    .on_click(add()),
                                 ),
                         ),
                 ),
@@ -180,7 +192,7 @@ impl Launcher {
                     "delete-02",
                     36.,
                     17.,
-                    crate::design::r(radius::CONTROL),
+                    radius::CONTROL,
                     false,
                     &t,
                 )
@@ -214,7 +226,7 @@ impl Launcher {
                 cx.notify();
             }))
         };
-        ui::list_row(key, hovered || confirming, hover, &t)
+        ui::list_row_static(key, hovered || confirming, hover, &t)
             .a11y_name(pack.title.clone())
             .child(picture(icon, "package-01"))
             .child(ui::list_text(pack.title.clone(), note.join(" · ")))
@@ -241,36 +253,30 @@ impl Launcher {
         // The mockup's blur toggle, then the folder (not in the mockup, kept), the same 32 px
         // `ICON_BUTTON`.
         let privacy = self.shots_privacy(cx);
-        let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(32.))
-            .child(div())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(privacy)
-                    .child(
-                        ui::icon_button(
-                            "screenshots-folder",
-                            tr("Open the screenshots folder"),
-                            "folder-01",
-                            32.,
-                            17.,
-                            crate::design::r(radius::CONTROL),
-                            false,
-                            &t,
-                        )
-                        .tooltip(ui::tip(tr("Open the screenshots folder")))
-                        .on_click(move |_, _, cx| {
-                            let _ = std::fs::create_dir_all(&folder);
-                            crate::glass_toast::open(cx, &folder);
-                        }),
-                    ),
-            );
+        let head = div().flex().items_center().justify_end().h(px(32.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(privacy)
+                .child(
+                    ui::icon_button(
+                        "screenshots-folder",
+                        tr("Open the screenshots folder"),
+                        "folder-01",
+                        32.,
+                        17.,
+                        radius::CONTROL,
+                        false,
+                        &t,
+                    )
+                    .tooltip(ui::tip(tr("Open the screenshots folder")))
+                    .on_click(move |_, _, cx| {
+                        let _ = std::fs::create_dir_all(&folder);
+                        crate::glass_toast::open(cx, &folder);
+                    }),
+                ),
+        );
         let shown = if self.screenshots.all {
             list.len()
         } else {
@@ -299,7 +305,7 @@ impl Launcher {
                         div()
                             .w_full()
                             .aspect_ratio(16. / 9.)
-                            .rounded(px(crate::design::r(radius::ROW)))
+                            .rounded(px(radius::ROW))
                             .bg(white(fill::HOVER))
                             .children(picture),
                     )

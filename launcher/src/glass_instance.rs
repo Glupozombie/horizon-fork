@@ -39,14 +39,11 @@ pub(super) fn choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> Statef
             .id(id.into())
             .relative()
             .flex()
-            .rounded(px(crate::design::r(radius::POPOVER)))
+            .rounded(px(radius::POPOVER))
             .cursor_pointer()
             .bg(white(if on { fill::ACTIVE } else { 0.04 }))
             .when(!on, |d| {
-                d.child(ui::back_tint(
-                    crate::design::r(radius::POPOVER),
-                    white(0.03),
-                ))
+                d.child(ui::back_tint(radius::POPOVER, white(0.03)))
             }),
         t,
     )
@@ -100,14 +97,11 @@ pub(super) fn list_choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> S
             .items_center()
             .gap(px(16.))
             .px(px(16.))
-            .rounded(px(crate::design::r(radius::ROW)))
+            .rounded(px(radius::ROW))
             .cursor_pointer()
             .when(on, |d| d.bg(white(0.11)))
             .when(!on, |d| {
-                d.child(ui::back_tint(
-                    crate::design::r(radius::ROW),
-                    white(fill::HOVER),
-                ))
+                d.child(ui::back_tint(radius::ROW, white(fill::HOVER)))
             }),
         t,
     )
@@ -133,7 +127,7 @@ pub(super) fn list_box(id: &'static str, max: f32) -> Stateful<Div> {
         .overflow_y_scroll()
         .on_scroll(|_, _, cx| cx.stop_propagation())
         .p(px(6.))
-        .rounded(px(crate::design::r(radius::POPOVER)))
+        .rounded(px(radius::POPOVER))
         .bg(white(0.04))
 }
 
@@ -149,9 +143,9 @@ pub(super) fn letter_tile(colour: Hsla, name: &str, size: f32) -> Div {
         .rounded(px((size * 0.26).round()))
         .bg(colour)
         .font_family(if letter >= 40. {
-            crate::design::display()
+            horizon_theme::glass::DISPLAY_FONT
         } else {
-            crate::design::heading()
+            horizon_theme::glass::HEADING_FONT
         })
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(letter))
@@ -232,7 +226,7 @@ impl Launcher {
             .and_then(|id| self.instances.list.iter().find(|i| &i.id == id))
             .cloned();
         let kind = d.java.kind;
-        let aside = self.instance_aside(editing.as_ref(), kind, cx);
+        let aside = crate::pad_nav::viewport_scope(self.instance_aside(editing.as_ref(), kind, cx));
         let main = self.instance_main(editing.as_ref(), kind, cx);
         let close = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
             if !busy {
@@ -243,7 +237,7 @@ impl Launcher {
         // The scrim fades in and the card rises into place as the dialog opens, and the other way
         // as it closes.
         let shown = p.clamp(0., 1.);
-        let card = ui::dialog_plate(crate::design::r(radius::MODAL))
+        let card = ui::dialog_plate(radius::MODAL)
             .id("instance-card")
             .occlude()
             .top(px(motion::PAGE_RISE * 2. * (1. - p)))
@@ -517,137 +511,46 @@ impl Launcher {
             }
             _ => tr("Play downloads the game from Mojang the first time, with the Java it needs."),
         };
-        // One made in the launcher can switch what it plays; the game's home and modpacks
-        // play what they were made with.
-        let switches = editing.is_none_or(|i| i.kind == instances::Kind::Own);
-        // The clean look makes Horizon instances only: no vanilla or modded Java Edition ones,
-        // so there is no kind to pick.
-        let kinds: [NewKind; 0] = [];
-        let names: Vec<&str> = loaders().iter().map(|l| l.name()).collect();
-        let modded = match names.split_last() {
-            Some((last, [])) => last.to_string(),
-            Some((last, rest)) => trf(
-                "{first} or {last}",
-                &[("first", &rest.join(", ")), ("last", last)],
-            ),
-            None => String::new(),
-        };
-        let mut cards = Vec::new();
-        for k in kinds {
-            let (id, title, note) = match k {
-                NewKind::Horizon => (
-                    "horizon",
-                    tr("Horizon"),
-                    tr("Minecraft rebuilt in Rust, with Horizon mods").to_string(),
-                ),
-                NewKind::Vanilla => (
-                    "vanilla",
-                    tr("Vanilla"),
-                    tr("Minecraft as Mojang ships it").to_string(),
-                ),
-                NewKind::Modded => ("modded", tr("Modded"), modded.clone()),
-            };
-            let tile = match k {
-                NewKind::Modded => div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(42.))
-                    .rounded(px(11.))
-                    .bg(white(fill::BUTTON))
-                    .child(ui::icon("puzzle", 21., white(0.85)))
-                    .into_any_element(),
-                _ => self.auto_mark(k, loader, 42.),
-            };
-            let card = choice(format!("new-kind-{id}"), k == kind, &t)
-                .items_center()
-                .gap(px(14.))
-                .p(px(12.))
-                .child(tile)
-                .child(choice_text(title, note));
-            cards.push(if !switches {
-                card.cursor_default().when(k != kind, |c| c.opacity(0.5))
-            } else {
-                card.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.pick_kind(k, cx);
-                    cx.notify();
-                }))
-            });
-        }
-        // A modpack becomes an instance by being imported, on the Mods page. Edit offers it too,
-        // as the mockup's does.
-        let import = (!self.instances.dialog.as_ref().is_some_and(|d| d.busy)).then(|| {
+        // The default instance was removed: the way back to its worlds, where a player who
+        // misses it looks to add one.
+        let removed = self.instances.removed.clone();
+        let busy = self.instances.dialog.as_ref().is_some_and(|d| d.busy);
+        let restore = removed.filter(|_| editing.is_none() && !busy).map(|name| {
             keyboard(
                 div()
-                    .id("instance-import")
+                    .id("instance-restore")
                     .relative()
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(40.))
-                    .px(px(8.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .p(px(8.))
+                    .rounded(px(radius::CONTROL))
                     .cursor_pointer()
-                    .font_family(crate::design::font())
-                    .text_size(px(14.))
-                    .text_color(white(ink::BODY))
-                    .hover(|s| s.text_color(white(ink::FULL)))
-                    .child(ui::back_tint(
-                        crate::design::r(radius::CONTROL),
-                        white(fill::ROW_HOVER),
-                    ))
-                    .child(ui::icon("package-01", 18., white(ink::BODY)).relative())
-                    .child(div().relative().child(tr("Import a modpack…"))),
+                    .child(ui::back_tint(radius::CONTROL, white(fill::ROW_HOVER)))
+                    .child(ui::icon("refresh", 18., white(ink::BODY)).relative())
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                ui::text(14., FontWeight::NORMAL, ink::FULL)
+                                    .truncate()
+                                    .child(trf("Restore {name}", &[("name", &name)])),
+                            )
+                            .child(
+                                ui::text(12.5, FontWeight::NORMAL, ink::NOTE)
+                                    .child(tr("You removed it. Its worlds are still here.")),
+                            ),
+                    ),
                 &t,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.instances.close_dialog();
-                this.show_modpack(None);
+                this.restore_default();
                 cx.notify();
             }))
         });
-        // The default instance was removed: the way back to its worlds, where a player who
-        // misses it looks to add one.
-        let removed = self.instances.removed.clone();
-        let restore = removed
-            .filter(|_| editing.is_none() && import.is_some())
-            .map(|name| {
-                keyboard(
-                    div()
-                        .id("instance-restore")
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .p(px(8.))
-                        .rounded(px(radius::CONTROL))
-                        .cursor_pointer()
-                        .child(ui::back_tint(radius::CONTROL, white(fill::ROW_HOVER)))
-                        .child(ui::icon("refresh", 18., white(ink::BODY)).relative())
-                        .child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_col()
-                                .min_w_0()
-                                .child(
-                                    ui::text(14., FontWeight::NORMAL, ink::FULL)
-                                        .truncate()
-                                        .child(trf("Restore {name}", &[("name", &name)])),
-                                )
-                                .child(
-                                    ui::text(12.5, FontWeight::NORMAL, ink::NOTE)
-                                        .child(tr("You removed it. Its worlds are still here.")),
-                                ),
-                        ),
-                    &t,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.restore_default();
-                    cx.notify();
-                }))
-            });
         div()
             .id("instance-aside")
             .flex()
@@ -657,7 +560,7 @@ impl Launcher {
             .h_full()
             .p(px(28.))
             .overflow_y_scroll()
-            .rounded_l(px(crate::design::r(radius::MODAL)))
+            .rounded_l(px(radius::MODAL))
             .bg(white(0.035))
             .child(
                 ui::text(13., FontWeight::MEDIUM, ink::QUIET).child(tr(if editing.is_some() {
@@ -682,7 +585,7 @@ impl Launcher {
                 div()
                     .mt(px(20.))
                     .truncate()
-                    .font_family(crate::design::display())
+                    .font_family(horizon_theme::glass::DISPLAY_FONT)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(30.))
                     .line_height(px(32.))
@@ -700,19 +603,7 @@ impl Launcher {
                     .line_height(px(20.))
                     .child(note),
             )
-            .child(
-                div()
-                    .mt(px(32.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(cards),
-            )
-            // Install a modpack sits beside Create custom: no second link to it here.
-            .child({
-                let _ = import;
-                div().flex_1().min_h(px(32.))
-            })
+            .child(div().flex_1().min_h(px(32.)))
             .children(restore)
     }
 }
@@ -755,12 +646,12 @@ impl Launcher {
                         .gap(px(12.))
                         .p(px(12.))
                         .relative()
-                        .rounded(px(crate::design::r(radius::LARGE)))
+                        .rounded(px(radius::LARGE))
                         .cursor_pointer()
                         .when(on, |d| d.bg(ui::color(accent).opacity(0.14)))
                         .when(!on, |d| {
                             d.bg(white(0.035))
-                                .child(ui::back_edge(crate::design::r(radius::LARGE), 0.025))
+                                .child(ui::back_edge(radius::LARGE, 0.025))
                         })
                         .child(
                             div()
@@ -928,7 +819,7 @@ impl Launcher {
                     .child(
                         div()
                             .truncate()
-                            .font_family(crate::design::display())
+                            .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(size))
                             .line_height(px(size * 1.25))
@@ -948,7 +839,7 @@ impl Launcher {
                     "cancel-01",
                     36.,
                     18.,
-                    crate::design::r(radius::CONTROL),
+                    radius::CONTROL,
                     false,
                     &t,
                 )
@@ -1012,7 +903,7 @@ impl Launcher {
             .flex_1()
             .min_w_0()
             .child(head)
-            .child(body)
+            .child(crate::pad_nav::viewport_scope(body))
             .child(self.instance_foot(editing, copy, busy, error, cx))
     }
 
@@ -1041,17 +932,14 @@ impl Launcher {
                 .items_center()
                 .h(px(48.))
                 .px(px(20.))
-                .rounded(px(crate::design::r(radius::ROW)))
+                .rounded(px(radius::ROW))
                 .cursor_pointer()
-                .font_family(crate::design::font())
+                .font_family(horizon_theme::glass::FONT)
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(ink::BODY))
                 .hover(|s| s.text_color(white(ink::FULL)))
-                .child(ui::back_tint(
-                    crate::design::r(radius::ROW),
-                    white(fill::ROW_HOVER),
-                ))
+                .child(ui::back_tint(radius::ROW, white(fill::ROW_HOVER)))
                 .child(div().relative().child(tr("Cancel"))),
             &t,
         );
@@ -1071,11 +959,11 @@ impl Launcher {
                 .justify_center()
                 .h(px(48.))
                 .px(px(32.))
-                .rounded(px(crate::design::r(radius::LARGE)))
+                .rounded(px(radius::LARGE))
                 .bg(accent)
                 .cursor_pointer()
-                .child(ui::back_tint(crate::design::r(radius::LARGE), lit))
-                .font_family(crate::design::font())
+                .child(ui::back_tint(radius::LARGE, lit))
+                .font_family(horizon_theme::glass::FONT)
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ui::color(self.look.on_accent))
@@ -1110,7 +998,7 @@ impl Launcher {
             .gap(px(12.))
             .px(px(36.))
             .py(px(20.))
-            .rounded_br(px(crate::design::r(radius::MODAL)))
+            .rounded_br(px(radius::MODAL))
             .bg(white(0.03))
             // Why Create failed takes the folder's place, by the buttons.
             .child(match error {
@@ -1159,7 +1047,7 @@ impl Launcher {
                     .items_center()
                     .justify_center()
                     .size(px(36.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .rounded(px(radius::CONTROL))
                     .bg(white(fill::BUTTON))
                     .child(ui::icon("plus-sign", 18., white(ink::BODY))),
             )

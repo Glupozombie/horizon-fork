@@ -37,6 +37,7 @@ impl Launcher {
 
     /// Home's Worlds tab: the selected instance's worlds, the last played first.
     pub(super) fn glass_worlds(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let t = self.theme;
         let home = self.selected_instance()?.home.clone();
         self.load_worlds(home.clone(), cx);
         let list = self.worlds.list.clone();
@@ -58,11 +59,17 @@ impl Launcher {
                             "No worlds yet. Make one in the game and it shows up here.",
                         ))
                         .child(
-                            ui::empty_button("worlds-folder", "folder-01", tr("Open folder"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = std::fs::create_dir_all(&saves);
-                                    crate::glass_toast::open(cx, &saves);
-                                }),
+                            ui::quiet_icon(
+                                "worlds-folder",
+                                Some("folder-01"),
+                                tr("Open folder"),
+                                38.,
+                                &t,
+                            )
+                            .on_click(move |_, _, cx| {
+                                let _ = std::fs::create_dir_all(&saves);
+                                crate::glass_toast::open(cx, &saves);
+                            }),
                         ),
                 ),
             );
@@ -111,8 +118,12 @@ impl Launcher {
         facts.extend(w.version.clone());
         facts.push(glass_home::last_played(w.last_played));
         let hover = self.list_hover_listener(key.clone(), cx);
-        let mut row =
-            ui::list_row(key.clone(), hovered || menu_open, hover, &t).a11y_name(w.name.clone());
+        let row = if can_play {
+            ui::list_row(key.clone(), hovered || menu_open, hover, &t)
+        } else {
+            ui::list_row_static(key.clone(), hovered || menu_open, hover, &t)
+        };
+        let mut row = row.a11y_name(w.name.clone());
         if can_play {
             let folder = w.folder.clone();
             row = row
@@ -160,7 +171,7 @@ impl Launcher {
             "more-horizontal",
             36.,
             17.,
-            crate::design::r(radius::CONTROL),
+            radius::CONTROL,
             menu_open,
             &t,
         )
@@ -178,7 +189,8 @@ impl Launcher {
                 cx.notify();
             }
         }));
-        // Under the pointer only, as the mockup's row actions: the size keeps the row's end.
+        // Always rendered, like the other list rows' menus: keyboard and controller users cannot
+        // hover to reveal it, and the row must not drop its focused menu button mid-operation.
         let mut more = div().relative().child(more);
         if menu_open {
             more = more.child(world_menu_overlay(self.world_menu(w, cx)));
@@ -186,7 +198,7 @@ impl Launcher {
         div().child(
             row.child(ui::list_text(w.name.clone(), facts.join(" · ")))
                 .child(size.relative())
-                .when(hovered || menu_open, |r| r.child(more)),
+                .child(more),
         )
     }
 
@@ -292,8 +304,14 @@ impl Launcher {
                         .gap(px(14.))
                         .child(tr("No servers saved in this instance."))
                         .child(
-                            ui::empty_button("server-add", "plus-sign", tr("Add server"))
-                                .on_click(toggle_add(cx)),
+                            ui::quiet_icon(
+                                "server-add",
+                                Some("plus-sign"),
+                                tr("Add server"),
+                                38.,
+                                &t,
+                            )
+                            .on_click(toggle_add(cx)),
                         ),
                 ),
             );
@@ -433,7 +451,7 @@ impl Launcher {
                             "delete-02",
                             36.,
                             17.,
-                            crate::design::r(radius::CONTROL),
+                            radius::CONTROL,
                             false,
                             &t,
                         )
@@ -448,7 +466,7 @@ impl Launcher {
                     .into_any_element()
             }
         });
-        ui::list_row(key, hovered || confirming, hover, &t)
+        ui::list_row_static(key, hovered || confirming, hover, &t)
             .a11y_name(server.name.clone())
             .child(div().relative().flex_none().child(ui::dot(tone)))
             .when(pictures, |r| {
@@ -528,10 +546,10 @@ pub(super) fn danger_button(id: SharedString, label: SharedString) -> Stateful<D
         .items_center()
         .h(px(36.))
         .px(px(12.))
-        .rounded(px(crate::design::r(radius::CONTROL)))
+        .rounded(px(radius::CONTROL))
         .cursor_pointer()
         .child(ui::back_tint(
-            crate::design::r(radius::CONTROL),
+            radius::CONTROL,
             gpui::rgba(horizon_theme::glass::DANGER_HOVER << 8 | 0x1f).into(),
         ))
         .child(

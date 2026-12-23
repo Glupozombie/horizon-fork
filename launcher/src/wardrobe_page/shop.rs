@@ -207,38 +207,21 @@ impl BodyMotion for Played {
 
 impl Launcher {
     pub(crate) fn shop_page(&mut self, cx: &mut Context<Self>) -> Div {
-        // The Shop lives inside the Wardrobe: the way back sits over its title.
-        let back = div()
-            .id("shop-back")
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .mt(px(24.))
-            .mb(px(-24.))
-            .cursor_pointer()
-            .text_color(ui::white(horizon_theme::glass::ink::QUIET))
-            .hover(|s| s.text_color(ui::white(horizon_theme::glass::ink::FULL)))
-            .child(
-                ui::icon(
-                    "arrow-right-01",
-                    14.,
-                    ui::white(horizon_theme::glass::ink::QUIET),
-                )
-                .with_transformation(gpui::Transformation::rotate(gpui::radians(
-                    std::f32::consts::PI,
-                ))),
-            )
-            .child(div().text_size(px(13.)).child(tr("Wardrobe").to_string()))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let page = div().flex().flex_col().gap(px(28.));
+        // The way back to the Wardrobe, which opened it.
+        let back = ui::link("shop-back", tr("Wardrobe"), &self.theme).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
                 this.go(Page::Wardrobe);
                 cx.notify();
-            }));
-        let page = div().flex().flex_col().gap(px(28.)).child(back);
-        let title = ui::page_head(
-            tr("Shop"),
-            tr("Try cosmetics on here. You pay on playhorizon.dev."),
-        )
-        .mb(px(0.));
+            },
+        ));
+        let title = div()
+            .child(div().flex().child(back))
+            .child(crate::page_header(
+                "Shop",
+                "Try cosmetics on here. You pay on playhorizon.dev.",
+                &self.theme,
+            ));
         if self.wardrobe.is_none() && self.wardrobe_account().is_none() {
             return page.child(title).child(self.wardrobe_sign_in(cx));
         }
@@ -315,7 +298,7 @@ impl Launcher {
                 cx.notify();
             },
         ));
-        glass::plate(crate::design::r(radius::PANEL))
+        glass::plate(radius::PANEL)
             .flex()
             .items_center()
             .justify_between()
@@ -584,7 +567,7 @@ impl Launcher {
                 .w(px(w))
                 .h(px(h))
                 .cut_straight()
-                .rounded(px(crate::design::r(radius::PANEL)))
+                .rounded(px(radius::PANEL))
                 .cursor_pointer()
                 .children(ground(colour, if up { 0.5 } else { 0.36 }, radius::PANEL))
                 .child(
@@ -642,7 +625,7 @@ impl Launcher {
                 .gap(px(12.))
                 .children(title.map(|s| {
                     div()
-                        .font_family(crate::design::heading())
+                        .font_family(horizon_theme::glass::HEADING_FONT)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(22.))
                         .text_color(ui::white(ink::FULL))
@@ -781,7 +764,7 @@ impl Launcher {
             .w_full()
             .h(px(HERO.1))
             .cut_straight()
-            .rounded(px(crate::design::r(radius::MODAL)))
+            .rounded(px(radius::MODAL))
             .cursor_pointer()
             .children(ground(accent, 0.0, radius::MODAL).into_iter().take(1))
             .child(
@@ -819,7 +802,7 @@ impl Launcher {
                     .pr(px(36.))
                     .child(
                         div()
-                            .font_family(crate::design::display())
+                            .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(40.))
                             .line_height(px(44.))
@@ -892,8 +875,8 @@ impl Launcher {
             .p(px(20.))
             .relative()
             .cut_straight()
-            .rounded(px(crate::design::r(radius::MODAL)))
-            .children(ground(colour, 0.36, crate::design::r(radius::MODAL)))
+            .rounded(px(radius::MODAL))
+            .children(ground(colour, 0.36, radius::MODAL))
             .child(name_tag)
             .child(div().w(px(VIEW.0)).h(px(VIEW.1)).children(
                 viewer.map(|v| viewer::frame(v, VIEW, self.shop.dragging, Self::shop_drag(cx))),
@@ -909,7 +892,7 @@ impl Launcher {
             .min_w_0()
             .child(
                 div()
-                    .font_family(crate::design::display())
+                    .font_family(horizon_theme::glass::DISPLAY_FONT)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(38.))
                     .line_height(px(42.))
@@ -984,8 +967,8 @@ impl Launcher {
             .h(px(PIECE.1))
             .cut_straight()
             .relative()
-            .rounded(px(crate::design::r(radius::LARGE)))
-            .children(ground(colour, 0.3, crate::design::r(radius::LARGE)))
+            .rounded(px(radius::LARGE))
+            .children(ground(colour, 0.3, radius::LARGE))
             .child(
                 div()
                     .flex()

@@ -975,11 +975,7 @@ impl Launcher {
                 d.child(
                     div()
                         .flex_none()
-                        .pt(px(if t.glass {
-                            40. - glass::CONTENT_INSET + 5.
-                        } else {
-                            4.
-                        }))
+                        .when(!t.glass, |d| d.pt(px(4.)))
                         .child(self.shop_link("wardrobe-shop", cx)),
                 )
             });
@@ -1007,7 +1003,7 @@ impl Launcher {
                 div()
                     .h(px(h))
                     .w_full()
-                    .rounded(px(crate::design::r(radius::ROW)))
+                    .rounded(px(radius::ROW))
                     .bg(ui::white(0.06))
             };
             return page.child(
@@ -1039,7 +1035,7 @@ impl Launcher {
                 .map_or(id.to_owned(), |e| e.name(lang).to_owned())
         };
         // The slots, one row each.
-        let mut slots = glass::plate(crate::design::r(radius::PANEL))
+        let mut slots = glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -1062,7 +1058,7 @@ impl Launcher {
                     .flex_col()
                     .px(px(12.))
                     .py(px(8.))
-                    .rounded(px(crate::design::r(radius::ROW)))
+                    .rounded(px(radius::ROW))
                     .cursor_pointer()
                     .when(chosen, |d| d.bg(ui::white(fill::ACTIVE)))
                     .when(!chosen, |d| d.hover(|s| s.bg(ui::white(0.05))))
@@ -1145,7 +1141,7 @@ impl Launcher {
                     .items_center()
                     .justify_center()
                     .size(px(34.))
-                    .rounded(px(crate::design::r(radius::CONTROL)))
+                    .rounded(px(radius::CONTROL))
                     .cursor_pointer()
                     .hover(|s| s.bg(ui::white(fill::HOVER)))
                     .child(arrow),
@@ -1169,7 +1165,7 @@ impl Launcher {
             )
             .child(turn("wardrobe-turn-right", 90., "Turn right", cx))
             .child(reset);
-        let player = glass::plate(crate::design::r(radius::PANEL))
+        let player = glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .items_center()
@@ -1207,7 +1203,7 @@ impl Launcher {
                 .gap(px(2.))
                 .w(px(136.))
                 .p(px(12.))
-                .rounded(px(crate::design::r(radius::LARGE)))
+                .rounded(px(radius::LARGE))
                 .cursor_pointer()
                 .bg(if on {
                     ui::color(if ui::light() {
@@ -1293,7 +1289,7 @@ impl Launcher {
                 })),
             );
         }
-        let owned = glass::plate(crate::design::r(radius::PANEL))
+        let owned = glass::plate(radius::PANEL)
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -1332,14 +1328,11 @@ impl Launcher {
             .map(|(s, _)| s.clone());
         page.children(toast.map(|s| {
             div().flex().justify_center().child(
-                glass::float(crate::design::r(radius::POPOVER))
-                    .px(px(16.))
-                    .py(px(12.))
-                    .child(
-                        ui::text(13., FontWeight::NORMAL, ink::FULL)
-                            .relative()
-                            .child(s),
-                    ),
+                glass::float(radius::POPOVER).px(px(16.)).py(px(12.)).child(
+                    ui::text(13., FontWeight::NORMAL, ink::FULL)
+                        .relative()
+                        .child(s),
+                ),
             )
         }))
     }
@@ -1347,7 +1340,7 @@ impl Launcher {
     /// The Wardrobe's one way to the Shop tab, a plain secondary button (the Shop has the
     /// cosmetics to try on and buy; paying happens on playhorizon.dev).
     fn shop_link(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = "Shop";
+        let label = "Get more cosmetics";
         button(id, label, Kind::Secondary, &self.theme).on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
                 this.go(Page::Shop);
@@ -1370,7 +1363,7 @@ impl Launcher {
             this.start_sign_in();
             cx.notify();
         }));
-        glass::plate(crate::design::r(radius::PANEL))
+        glass::plate(radius::PANEL)
             .flex()
             .items_center()
             .justify_between()
@@ -1423,7 +1416,7 @@ impl Launcher {
     fn wardrobe_banner(&self, w: &Wardrobe, cx: &mut Context<Self>) -> Option<Div> {
         let t = self.theme;
         let row = |said: String| {
-            glass::plate(crate::design::r(radius::PANEL))
+            glass::plate(radius::PANEL)
                 .flex()
                 .items_center()
                 .gap(px(16.))
@@ -1549,7 +1542,7 @@ impl Launcher {
             }
         };
         let hidden = Others::effective(prefs.others, owns) == Others::Hidden;
-        glass::plate(crate::design::r(radius::PANEL))
+        glass::plate(radius::PANEL)
             .flex()
             .flex_wrap()
             .gap(px(24.))

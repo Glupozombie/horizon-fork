@@ -27,7 +27,7 @@ pub(super) fn chip(live: bool, label: impl Into<SharedString>) -> Div {
         .h(px(24.))
         .px(px(9.))
         .rounded(px(8.))
-        .font_family(crate::design::font())
+        .font_family(horizon_theme::glass::FONT)
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap();
@@ -79,7 +79,7 @@ impl Launcher {
                 )
         });
         Some(
-            glass::plate(crate::design::r(radius::PANEL))
+            glass::plate(radius::PANEL)
                 .p(px(24.))
                 .flex()
                 .flex_col()

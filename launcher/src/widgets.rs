@@ -264,6 +264,17 @@ pub(crate) fn keyboard(el: Stateful<Div>, t: &Theme) -> Stateful<Div> {
     keyboard_ring(el, crate::pad_nav::Kind::Control, ring)
 }
 
+/// Play, filling a button that clips what is drawn outside it, beside the button's own menu:
+/// [`keyboard`] with the ring inside its edge in `ink`, the label's colour. Where a
+/// controller's focus starts when nothing has it.
+pub(crate) fn keyboard_home_inside(el: Stateful<Div>, ink: gpui::Hsla) -> Stateful<Div> {
+    keyboard_ring(
+        el,
+        crate::pad_nav::Kind::Home,
+        vec![ring_shadow(ink, 2., true)],
+    )
+}
+
 /// A ring `spread` wide around (or, `inset`, inside) a control's edge. GPUI draws nothing for a
 /// shadow without blur: half a pixel keeps it crisp.
 fn ring_shadow(color: gpui::Hsla, spread: f32, inset: bool) -> gpui::BoxShadow {
@@ -762,10 +773,11 @@ pub(crate) fn disabled(b: Stateful<Div>) -> Stateful<Div> {
     b.opacity(theme::DISABLED).cursor_default().tab_stop(false)
 }
 
-/// A page's title in the pixel face and one line on what it is for.
+/// A page's title in the pixel face and one line on what it is for. None in the glass look: its
+/// sidebar says where the page is.
 pub(crate) fn page_header(title: &str, description: &str, t: &Theme) -> Div {
     if t.glass {
-        return glass_ui::page_head(tr(title), tr(description));
+        return div();
     }
     div()
         .flex()

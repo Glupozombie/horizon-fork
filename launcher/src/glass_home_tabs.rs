@@ -1,174 +1,18 @@
-//! Home's glass tabbed panel holds per-instance content and logs.
-//! Release notes live on Versions; Home does not render an Overview tab.
+//! The instance's tabs in the glass look: what each is called in the sidebar (`frame.rs`) and
+//! what it shows on Home (`glass_resume.rs`). Release notes live on Versions.
 use super::*;
-use crate::glass_ui::{self as ui, white};
+use crate::glass_ui as ui;
 use home_tabs::HomeTab;
 use horizon_launcher::packs::Kind as PackKind;
-use horizon_theme::glass::ink;
-
-/// The tabbed panel's body is at least this tall (`min-h-[340px]`).
-const BODY: f32 = 340.;
-
-/// The tab the glass strip has open among the `shown` tabs: `wanted` when the strip shows it,
-/// else Installed mods. The glass look has no Overview, the tab Home starts on, so right after
-/// startup this is Installed mods.
-pub(super) fn open_tab(shown: impl IntoIterator<Item = HomeTab>, wanted: HomeTab) -> HomeTab {
-    (shown.into_iter())
-        .filter(|tab| *tab != HomeTab::Overview)
-        .find(|tab| *tab == wanted)
-        .unwrap_or(HomeTab::Mods)
-}
 
 impl Launcher {
-    /// The tabbed panel: the strip, then the open tab.
-    pub(super) fn glass_home_tabs(&mut self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let tabs: Vec<_> = self
-            .home_tab_list(cx)
-            .into_iter()
-            .filter(|(tab, _)| *tab != HomeTab::Overview)
-            .collect();
-        let open = open_tab(tabs.iter().map(|(tab, _)| *tab), self.home_tab);
-        // Icons beside the names only where every tab still has the room for both.
-        let icons = false;
-        // Shut, no tab is marked: the row only offers them.
-        let shown = self.home_panel_open;
-        let active = if shown {
-            tabs.iter().position(|(tab, _)| *tab == open).unwrap_or(0)
-        } else {
-            usize::MAX
-        };
-        let items: Vec<_> = tabs
-            .into_iter()
-            .map(|(tab, count)| {
-                let (name, icon) = tab_label(tab);
-                let on = shown && tab == open;
-                let ink_of = white(if on { ink::FULL } else { ink::BODY });
-                ui::pill_tab(format!("home-tab-{tab:?}"), name, on, 38., &t)
-                    // Each grows from its own width, so long names keep their room.
-                    .flex_auto()
-                    .min_w_0()
-                    .px(px(8.))
-                    .text_size(px(14.))
-                    .line_height(px(20.))
-                    .children(icons.then(|| ui::icon(icon, 16., ink_of).relative()))
-                    .child(
-                        div()
-                            .relative()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(name),
-                    )
-                    .children(count.filter(|n| *n > 0).map(|n| {
-                        div()
-                            .relative()
-                            .flex_none()
-                            .text_color(white(ink::DIM))
-                            .child(n.to_string())
-                    }))
-                    // A tab opens the panel on it; the open tab again shuts it.
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        if this.home_panel_open && this.home_tab == tab {
-                            this.home_panel_open = false;
-                        } else {
-                            this.home_tab = tab;
-                            this.home_panel_open = true;
-                            // The view opens under the row: bring it up once it is laid out.
-                            // Only as far as its tab row reaching the top: a long view (Screenshots)
-                            // starts at its beginning, not its end.
-                            // Two frames: the first lays the open panel out, the second reads it.
-                            cx.on_next_frame(window, |_, window, cx| {
-                                cx.on_next_frame(window, |this, _, cx| {
-                                    let handle = &this.content_scroll.handle;
-                                    if let Some(top) = this.home_panel_top.get() {
-                                        let offset = handle.offset();
-                                        let lowest = -handle.max_offset().y;
-                                        let y = (offset.y - (top - handle.bounds().top()))
-                                            .max(lowest)
-                                            .min(px(0.));
-                                        handle.set_offset(gpui::point(offset.x, y));
-                                    }
-                                    cx.notify();
-                                });
-                                cx.notify();
-                            });
-                        }
-                        cx.notify();
-                    }))
-            })
-            .collect();
-        let row = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_w_0()
-            .gap(px(2.))
-            .px(px(8.))
-            .pt(px(8.))
-            .pb(px(4.))
-            .child(crate::glass::measure(self.home_strip.clone()));
-        let strip = ui::pill_strip("home-tabs", active, 38., 8., row, items).w_full();
-        let body = shown.then(|| self.home_tab_body(open, cx)).flatten();
-        div()
-            .relative()
-            // A press on the panel stays here: one outside it, on Home, closes it.
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // `mt-12` under the head, of which Home's own gap gives 28.
-            .mt(px(20.))
-            // The clean look: the panel spans the whole window, edge to edge, and reaches its
-            // foot; its content keeps the page's gutter.
-            .mx(px(-theme::PAGE_GUTTER))
-            .mb(px(-48.))
-            .px(px(theme::PAGE_GUTTER - 16.))
-            .pt(px(8.))
-            .pb(px(if shown { 24. } else { 12. }))
-            // A flat glass band across the window; the strip's own pill marks the open tab.
-            .child(crate::glass::backdrop(crate::glass::Kind::Glass, 0.))
-            .child({
-                let top = self.home_panel_top.clone();
-                gpui::canvas(move |b, _, _| top.set(Some(b.top())), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(strip),
-            )
-            .when(shown, |d| {
-                d.child(
-                    div().relative().p(px(8.)).child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .min_h(px(BODY))
-                            .px(px(4.))
-                            .pt(px(8.))
-                            .pb(px(4.))
-                            .children(body),
-                    ),
-                )
-            })
-    }
-
-    /// The open tab's content.
+    /// The open tab's content; Resume has its own.
     pub(super) fn home_tab_body(
         &mut self,
         open: HomeTab,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         match open {
-            // The glass look has no Overview: its pieces live in their own tabs, Versions has the
-            // patch notes, and what Play needs sits above the tabs.
             HomeTab::Overview => None,
             HomeTab::Mods => Some(self.glass_instance_mods(cx).into_any_element()),
             HomeTab::Worlds => self.glass_worlds(cx).map(IntoElement::into_any_element),
@@ -194,7 +38,7 @@ impl Launcher {
 /// A tab's name and icon.
 pub(super) fn tab_label(tab: HomeTab) -> (&'static str, &'static str) {
     match tab {
-        HomeTab::Overview => (tr("Overview"), "dashboard-square-01"),
+        HomeTab::Overview => (tr("Resume"), "clock"),
         HomeTab::Mods => (tr("Mods"), "puzzle"),
         HomeTab::Packs => (tr("Resource Packs"), "image-01"),
         HomeTab::Shaders => (tr("Shaders"), "flash"),
@@ -271,28 +115,6 @@ fn strip_refs(item: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Right after startup Home asks for Overview, which the glass strip doesn't show: Installed
-    /// mods is open, so the build notice above the tabs, which shows only while it is not, stays
-    /// away instead of drawing the tab's card a second time (#25695).
-    #[test]
-    fn the_glass_strip_opens_installed_mods_for_a_tab_it_does_not_show() {
-        use HomeTab::*;
-        let shown = [
-            Overview,
-            Mods,
-            Worlds,
-            Multiplayer,
-            Packs,
-            Shaders,
-            Screenshots,
-            Console,
-        ];
-        assert_eq!(open_tab(shown, Overview), Mods, "startup");
-        assert_eq!(open_tab(shown, Worlds), Worlds);
-        assert_eq!(open_tab(shown, Console), Console);
-        assert_eq!(open_tab([Overview, Console], Worlds), Mods, "a tab gone");
-    }
 
     #[test]
     fn player_notes_win_over_the_technical_list() {

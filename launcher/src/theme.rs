@@ -29,7 +29,7 @@ pub const CONTROL: f32 = 34.;
 /// The top bar, and the sidebar of instances and servers.
 pub const TOPBAR: f32 = 56.;
 pub const SIDEBAR: f32 = 248.;
-pub const PAGE_GUTTER: f32 = 48.;
+pub const PAGE_GUTTER: f32 = 32.;
 
 /// Motion: short and eased out, never bouncy.
 pub const MOVE: Duration = tokens::MOVE.duration();
@@ -112,7 +112,7 @@ fn steady_plates(mut look: tokens::glass::Glass, base: u32) -> tokens::glass::Gl
 }
 
 /// `c`, darkened in small OKLab steps until it reads at 4.5:1 on white; unchanged if it does.
-pub(crate) fn readable_on_white(mut c: u32) -> u32 {
+fn readable_on_white(mut c: u32) -> u32 {
     for _ in 0..60 {
         if tokens::contrast(c, 0xffffff) >= 4.5 {
             break;
@@ -145,7 +145,12 @@ pub fn pinned_dark(choice: Appearance) -> Option<bool> {
 /// theme is one look: Horizon's own is the night (an old light appearance became Taiga when the
 /// settings were read).
 pub fn from_settings(settings: &Settings, system: WindowAppearance) -> Theme {
-    let mut theme = Theme::for_appearance(Appearance::Dark, settings.accent, system);
+    in_accent(settings, settings.accent, system)
+}
+
+/// [`from_settings`] in `accent` instead of the player's.
+pub fn in_accent(settings: &Settings, accent: Accent, system: WindowAppearance) -> Theme {
+    let mut theme = Theme::for_appearance(Appearance::Dark, accent, system);
     if let Some(picked) = themes::theme(settings.theme.as_deref()) {
         theme = theme.with_launcher_theme(picked);
     }

@@ -74,7 +74,7 @@ fn tabular_demo() -> gpui::Div {
             .px(px(16.))
             .whitespace_nowrap()
             .text_color(on_accent)
-            .font_family(crate::design::font())
+            .font_family(horizon_theme::glass::FONT)
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(play_text);
@@ -103,7 +103,7 @@ fn tabular_demo() -> gpui::Div {
                     .w(px(210.))
                     .h(px(40.))
                     .cut_straight()
-                    .rounded(px(crate::design::r(radius::LARGE)))
+                    .rounded(px(radius::LARGE))
                     .bg(accent.opacity(0.35))
                     .child(ui::filled(radius::LARGE, fraction, accent))
                     .child(play_label),
@@ -183,12 +183,6 @@ pub fn render(t: &Theme) -> gpui::Div {
             crate::Kind::Ghost,
             t,
         ));
-    let nav = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(ui::nav_tab("spec-nav-open", "Open page", true, t))
-        .child(ui::nav_tab("spec-nav-shut", "Another page", false, t));
     let segments = crate::segments(
         "spec-seg",
         &[(Seg::One, "One"), (Seg::Two, "Two"), (Seg::Three, "Three")],
@@ -210,7 +204,6 @@ pub fn render(t: &Theme) -> gpui::Div {
         .child(ui::text(24., gpui::FontWeight::SEMIBOLD, 1.).child("Motion specimen"))
         .child(cards)
         .child(buttons)
-        .child(nav)
         .child(segments)
         .child(ui::text(13., gpui::FontWeight::NORMAL, 0.5).child(
             "Hover each part; click the segmented control to slide its pill. Reduced motion \

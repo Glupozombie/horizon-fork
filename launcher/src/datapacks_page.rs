@@ -13,7 +13,7 @@ pub(super) struct WorldPacks {
     open: Option<PathBuf>,
     list: Vec<DataPack>,
     confirm_remove: Option<String>,
-    pub(super) note: Option<Result<String, String>>,
+    note: Option<Result<String, String>>,
 }
 
 impl WorldPacks {

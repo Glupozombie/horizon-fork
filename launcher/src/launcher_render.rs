@@ -14,18 +14,11 @@ impl Render for Launcher {
                 .child(specimen::render(&t));
         }
         motion::begin_frame();
-        if std::mem::take(&mut self.restyle) {
+        let instance_tint = self.instance_tint();
+        let tinted = std::mem::replace(&mut self.tint, instance_tint) != instance_tint;
+        if std::mem::take(&mut self.restyle) || tinted {
             self.theme = self.settings_theme(window);
         }
-        // The Shelf and those after it take their colour from the instance.
-        if design::tinted() {
-            let colour = self.selected_instance().map(designs::colour_of);
-            if design::set_tint(colour) {
-                self.theme = self.settings_theme(window);
-            }
-        }
-        let skin = design::skin();
-        glass::set_skin(skin.map(|s| (s.plate, s.float)));
         glass_ui::set_on(self.theme.glass);
         glass_ui::set_light(!self.theme.dark);
         glass::set_light(!self.theme.dark);
@@ -52,7 +45,7 @@ impl Render for Launcher {
         cx.set_reduce_motion(motion::still());
         let blur = if performance { 0. } else { blur };
         // Hypr Neon's night rains, except in performance mode.
-        let rains = skin.is_none() && self.theme.dark && self.theme.edge.is_some() && !performance;
+        let rains = self.theme.dark && self.theme.edge.is_some() && !performance;
         let accent = self.look.accent;
         self.scale = window.scale_factor();
         self.perf.frame();
@@ -76,10 +69,6 @@ impl Render for Launcher {
         } else {
             self.page
         };
-        // Home's panel shuts once another page is shown.
-        if shown != Page::Play {
-            self.home_panel_open = false;
-        }
         let content = match shown {
             Page::Play => self.play_page(cx),
             Page::Versions => self.versions_page(cx),
@@ -92,12 +81,10 @@ impl Render for Launcher {
         // The new page fades in and rises a few pixels, as the website's tabs do (`hzl-pop`).
         let content = div()
             .relative()
-            .flex()
-            .flex_col()
             .w_full()
             // Let the page shrink inside the padded flex row so long notices can wrap.
             .min_w_0()
-            .child(content.flex_1())
+            .child(content)
             // Marks frames that actually paint content (including non-glass themes) so retired
             // atlas images are only freed after a real paint, not a cached-layer replay (#23953).
             .child(glass::content_paint_ack())
@@ -120,7 +107,7 @@ impl Render for Launcher {
             self.wardrobe_marks.free_replaced(window);
             self.shop.free_replaced(window);
         }
-        let painted = (!sunset && skin.is_none()).then(|| {
+        let painted = (!sunset).then(|| {
             let (night, size) = (t.night, (size.width.into(), size.height.into()));
             // A new blur, size or theme is blurred on a worker; the plates keep the last one
             // until it is ready, so dragging Blur never holds a frame.
@@ -153,10 +140,6 @@ impl Render for Launcher {
                 side: t.side,
                 sunset,
                 rains,
-                // The sunset is Home's scenery; elsewhere it is dimmed behind the work.
-                // The clean look: every page has Home's scene, undimmed.
-                dim: false,
-                design: skin.map(|_| design::current()),
             },
         };
         if self.pushed != Some(pushed) {
@@ -173,23 +156,6 @@ impl Render for Launcher {
             }
             self.backdrop.update(cx, |b, cx| b.set(pushed.back, cx));
         }
-        // Dark: the glass frame over the scene; Light keeps the night one over the dawn.
-        let designed = t.glass && design::active();
-        let (topbar, sidebar) = if designed {
-            self.load_packs();
-            (div(), div().into_any_element())
-        } else if t.glass {
-            // The clean look has no rail: instances are picked on Home, Settings is in the top bar.
-            self.load_packs();
-            (self.glass_topbar(window, cx), div().into_any_element())
-        } else {
-            (self.topbar(cx), self.sidebar(window, cx).into_any_element())
-        };
-        let row_menu = if t.glass {
-            self.row_menu(window, cx)
-        } else {
-            None
-        };
         // Past the page's top or end it is pulled a little further, then springs back.
         let pull = self.rubber.shown(window);
         let page = self
@@ -208,23 +174,14 @@ impl Render for Launcher {
                             .flex()
                             .w_full()
                             .min_w_0()
-                            .when(!(designed && shown == Page::Play), |d| {
-                                d.px(px(if design::diary() {
-                                    28.
-                                } else {
-                                    theme::PAGE_GUTTER
-                                }))
-                                .pb(px(48.))
-                            })
-                            // The glass look's page heads hold their
-                            // own 40 px above the title.
-                            .pt(px(if self.page == Page::Play || t.glass {
-                                0.
-                            } else {
-                                28.
+                            .px(px(theme::PAGE_GUTTER))
+                            // Level with the glass look's sidebar.
+                            .pt(px(match self.page {
+                                _ if t.glass => frame::MARGIN,
+                                Page::Play => 0.,
+                                _ => 28.,
                             }))
-                            // Home fills the window, so its tab row rests at the foot.
-                            .when(self.page == Page::Play && t.glass, |d| d.min_h_full())
+                            .pb(px(48.))
                             .child(content),
                     ),
                 &t,
@@ -269,10 +226,22 @@ impl Render for Launcher {
             )
             .flex_1()
             .min_h_0()
-            .when(t.glass && !designed, |d| {
-                d.mt(px(crate::glass::CONTENT_INSET))
-            })
             .child(self.rubber_lift(cx));
+        // Dark: the glass frame over the scene; Light keeps the night one over the dawn.
+        let frame = if t.glass {
+            self.glass_frame(page, cx)
+        } else {
+            let (topbar, sidebar) = (self.topbar(cx), self.sidebar(window, cx));
+            div().relative().flex().size_full().child(sidebar).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(topbar)
+                    .child(page),
+            )
+        };
         let mut root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -292,11 +261,7 @@ impl Render for Launcher {
                 match k.key.as_str() {
                     "tab" => {
                         KEYBOARD.store(true, Ordering::Relaxed);
-                        if k.modifiers.shift {
-                            window.focus_prev(cx);
-                        } else {
-                            window.focus_next(cx);
-                        }
+                        crate::pad_nav::tab(k.modifiers.shift, window, cx);
                     }
                     "escape" if this.welcome_escape() => {}
                     "escape" if this.consent_escape() => {}
@@ -307,44 +272,15 @@ impl Render for Launcher {
                     "escape" if this.screenshot_escape() => {}
                     "left" if this.screenshot_step(false) => {}
                     "right" if this.screenshot_step(true) => {}
-                    key if this.root_focus.is_focused(window)
-                        && !k.modifiers.modified()
-                        && this.prompt_key(key, cx) => {}
                     _ => return,
                 }
                 cx.stop_propagation();
                 cx.notify();
             }))
-            // ⌘K (Ctrl+K elsewhere) wherever the focus is, even in a field: the palette.
-            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let k = &ev.keystroke;
-                let command = if cfg!(target_os = "macos") {
-                    k.modifiers.platform
-                } else {
-                    k.modifiers.control
-                        && !line_edit::altgr_text(
-                            &k.modifiers,
-                            k.key_char.as_deref(),
-                            line_edit::ALTGR_IS_CTRL_ALT,
-                        )
-                };
-                // Ctrl+Shift+D (⌘⇧D) turns to the next design, to compare them in place.
-                if this.theme.glass && command && k.modifiers.shift && k.key == "d" {
-                    design::next();
-                    this.restyle = true;
-                    this.home_panel_open = false;
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-                // The diary designs have no search.
-                let search = this.theme.glass && !design::diary();
-                if search && command && !k.modifiers.shift && k.key == "k" {
-                    this.palette_toggle(window, cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .capture_any_mouse_down(|_, _, _| KEYBOARD.store(false, Ordering::Relaxed))
+            .capture_any_mouse_down(|_, _, _| {
+                KEYBOARD.store(false, Ordering::Relaxed);
+                crate::pad_nav::cancel_pointer_follow();
+            })
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 let size = window.viewport_size();
                 this.scene
@@ -355,45 +291,12 @@ impl Render for Launcher {
             .flex()
             .flex_col()
             .size_full()
-            .font_family(crate::design::font())
+            .font_family(theme::FONT)
             .text_color(t.ink)
             .overflow_hidden()
             // First, so it takes a wheel notch before any scroll area does.
             .child(glide::wheel())
-            .child(if designed {
-                self.design_frame(page.into_any_element(), window, cx)
-            } else if t.glass {
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    // The bar and the rail are one solid frame along the window's top and left;
-                    // the page lies on the scene inside it, its corner rounded into the frame.
-                    .child(topbar)
-                    // The page keeps the collapsed rail's room; the rail opens over it, so the
-                    // page never moves or squeezes when the pointer reaches for an instance.
-                    .child({
-                        let _ = sidebar;
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_1()
-                            .min_h_0()
-                            .child(div().flex().flex_col().flex_1().min_w_0().child(page))
-                    })
-            } else {
-                div().relative().flex().size_full().child(sidebar).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(topbar)
-                        .child(page),
-                )
-            });
-        root = root.children(row_menu);
+            .child(frame);
         if self.page == Page::Servers {
             if let Some(dialog) = self.create_dialog(cx) {
                 root = root.child(dialog);
@@ -419,9 +322,6 @@ impl Render for Launcher {
             if let Some(viewer) = self.screenshot_viewer(cx) {
                 root = root.child(viewer);
             }
-        }
-        if let Some(palette) = self.palette_overlay(window, cx) {
-            root = root.child(palette);
         }
         if self.pending_consent.is_some() {
             root = root.child(self.native_consent(cx));
@@ -467,7 +367,7 @@ pub(crate) struct Pushed {
 
 impl Launcher {
     /// Hears the finger leave the trackpad wherever the pointer is: the page's own scroll
-    /// listener hears only what lands over it, and a pull let go over the rail must still
+    /// listener hears only what lands over it, and a pull let go over the sidebar must still
     /// spring back ([`glide::Rubber::lift`]). Paints nothing.
     fn rubber_lift(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();

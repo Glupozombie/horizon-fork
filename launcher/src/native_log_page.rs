@@ -564,7 +564,7 @@ impl Launcher {
                     .gap(px(4.))
                     .child(
                         div()
-                            .font_family(crate::design::display())
+                            .font_family(horizon_theme::glass::DISPLAY_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(18.))
                             .text_color(white(ink::FULL))
@@ -644,7 +644,7 @@ impl Launcher {
                     ),
             };
         // A standard glass dialog over the dimmed launcher; a click on the scrim closes it.
-        let card = ui::dialog_plate(crate::design::r(radius::MODAL))
+        let card = ui::dialog_plate(radius::MODAL)
             .id("native-log-card")
             .occlude()
             .flex()
