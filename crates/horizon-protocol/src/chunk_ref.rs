@@ -199,7 +199,7 @@ mod tests {
         assert!(read_answer(&short).is_err());
         // A count past the cap, or one the bytes don't match.
         assert!(read_answer(&[ANSWER, REVISION, 0xff, 0xff, 0x7f]).is_err());
-        assert!(read_answer(&[ANSWER, REVISION, 2, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
+        assert!(read_answer(&[ANSWER, REVISION, 2, 0, 0, 0, 0]).is_err());
         assert_eq!(read_query(&query(9)).unwrap(), Some(9));
     }
 
