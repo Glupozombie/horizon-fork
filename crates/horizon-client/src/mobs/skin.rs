@@ -466,7 +466,7 @@ pub(crate) enum Store<'a> {
 }
 
 impl Store<'_> {
-    /// [`SkinModels::item`]; a shared store draws no items.
+    /// [`SkinModels::item`]; a shared store only finds what was stored.
     pub(crate) fn item(
         &mut self,
         model: &Arc<BakedItemModel>,
@@ -474,7 +474,11 @@ impl Store<'_> {
     ) -> Option<&StoredItem> {
         match self {
             Store::Own(models) => models.item(model, frame),
-            Store::Shared(..) => None,
+            Store::Shared(models, _) => models
+                .items
+                .get(&(Arc::as_ptr(model) as usize))
+                .and_then(|(_, stored)| stored.as_ref())
+                .map(|(stored, _)| stored),
         }
     }
 }

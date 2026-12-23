@@ -9717,7 +9717,7 @@ impl Game<'_> {
             if !culling.rays_only() {
                 self.rendered_mobs.set(self.rendered_mobs.get() + 1);
             }
-            let packed = self.mob_packed_light(mob, alpha);
+            let packed = posed.map_or_else(|| self.mob_packed_light(mob, alpha), |(_, light)| light);
             // The mods' pre hooks (a player's `render_player_pre`, then `render_living_pre`),
             // before any of the vanilla model's parts (a sulfur cube's swallowed block) are
             // drawn. A cancel skips the rest of the entity's drawing and its post hooks; the
@@ -9805,6 +9805,7 @@ impl Game<'_> {
             let (mut skinned, mut parts, added) = (None, None, layer_plan.layers);
             let want_parts = hooks.any_post_for(is_player) || added.is_some();
             let mut hands = horizon_client::mobs::render::HeldTransforms::default();
+            let mut held_drawn = false;
             let dynamic_skin = mob
                 .skin
                 .as_deref()
@@ -9817,9 +9818,10 @@ impl Game<'_> {
                     if let Some(body) = ahead
                         .as_mut()
                         .zip(posed)
-                        .and_then(|(ahead, i)| ahead.bodies.append(i, &mut frame, out))
+                        .and_then(|(ahead, (i, _))| ahead.bodies.append(i, &mut frame, out))
                     {
                         hands = body.hands;
+                        held_drawn = body.held;
                         skinned = Some((mark, body.bounds));
                         return;
                     }
@@ -9957,7 +9959,7 @@ impl Game<'_> {
             }
             // CustomHeadLayer (a pumpkin, skull or head item) included.
             if layers {
-                if !modded && !worn_first {
+                if !modded && !worn_first && !held_drawn {
                     // Held items join the GPU path's draws, their silhouette too.
                     let skin = (skinning && silhouette_on_gpu).then_some((&mut skinned, &hands));
                     self.mob_block_geometry(mob, camera, alpha, packed, skin, out);

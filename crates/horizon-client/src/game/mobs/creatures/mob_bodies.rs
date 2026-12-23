@@ -1,6 +1,7 @@
 //! The mob pass's first half, and the bodies it lets the frame pool pose ahead.
 
 use super::{EntityCullDecision, Game, Mob, Species, invisible_pass};
+use horizon_client::mobs::held::{self, HandItems};
 use horizon_client::mobs::render::RenderPacks;
 use horizon_client::scoreboard::Team;
 use horizon_client::mobs::skin_batch::{self, Bodies, Body};
@@ -27,17 +28,21 @@ pub(super) struct Visit {
     pub culling: EntityCullDecision,
 }
 
+/// A mob looked at: its id, its visit, and its body's place among the posed
+/// ones with the light it was posed in.
+type Looked = (u32, Option<Visit>, Option<(usize, u32)>);
+
 /// The frame's mobs looked at before any is drawn, in the list's order, and the
 /// bodies posed for those whose model draws as it is.
 pub(super) struct Ahead {
-    visits: std::iter::Peekable<std::vec::IntoIter<(u32, Option<Visit>, Option<usize>)>>,
+    visits: std::iter::Peekable<std::vec::IntoIter<Looked>>,
     pub bodies: Bodies,
 }
 
 impl Ahead {
-    /// The visit of the mob being drawn, and its body's place in `bodies`.
-    /// `None` for a mob that wasn't looked at.
-    pub fn take(&mut self, id: u32) -> Option<(Option<Visit>, Option<usize>)> {
+    /// The visit of the mob being drawn, and its body's place in `bodies` and
+    /// light. `None` for a mob that wasn't looked at.
+    pub fn take(&mut self, id: u32) -> Option<(Option<Visit>, Option<(usize, u32)>)> {
         self.visits
             .next_if(|(next, ..)| *next == id)
             .map(|(_, visit, body)| (visit, body))
@@ -183,7 +188,7 @@ impl Game<'_> {
         {
             return None;
         }
-        let mut bodies = Vec::new();
+        let mut bodies = Vec::with_capacity(self.mobs.len());
         let mut visits = Vec::with_capacity(self.mobs.len());
         for mob in self.mobs.iter() {
             let visit = self.mob_visit(mob, view);
@@ -203,16 +208,28 @@ impl Game<'_> {
                             | Species::SulfurCube
                     )
             });
-            let body = posed.then_some(bodies.len());
-            if posed {
+            let body = posed.then(|| {
+                let light = self.mob_packed_light(mob, view.alpha);
                 bodies.push(Body {
                     mob,
-                    light: self.mob_packed_light(mob, view.alpha),
+                    light,
                     worn: self.mob_armor_layers(mob),
+                    held: held::only_hands(mob) && horizon_client::mobs::render::layers_shown(mob),
                 });
-            }
+                (bodies.len() - 1, light)
+            });
             visits.push((mob.id, visit, body));
         }
+        // A pack's `core/item` draws only quads posed on the CPU.
+        let items = (!self.gui.atlas.core_models().item
+            && bodies.iter().any(|b| b.held))
+        .then(|| HandItems {
+            renderer: &self.pack.item_renderer,
+            sprites: &self.gui.atlas.sprites,
+            luminance: self.luminance(),
+            hdr_on: self.renderer.as_ref().is_some_and(|r| r.hdr_on()),
+            lights: horizon_client::block_entity_render::diffuse_lights(self.nether_lighting()),
+        });
         let bodies = skin_batch::pose(
             &self.skin_models.borrow(),
             &bodies,
@@ -221,6 +238,7 @@ impl Game<'_> {
             &self.gui.atlas.sprites,
             self.res.mob_data(),
             packs,
+            items.as_ref(),
         );
         Some(Ahead {
             visits: visits.into_iter().peekable(),

@@ -100,6 +100,7 @@ pub mod riders;
 pub mod seen_grid;
 pub mod sheep_dye;
 pub mod shulker;
+pub mod held;
 pub mod skin;
 pub mod skin_batch;
 pub mod skin_layers;
