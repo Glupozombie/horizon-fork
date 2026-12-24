@@ -19,8 +19,9 @@ pub(super) struct CreativeEcho {
     /// Stacks that look different to the client, taken out of a slot: on its
     /// cursor, for all the server knows.
     held: VecDeque<ItemStack>,
-    /// This tick's slots filled with just what the client sent.
-    placed: Vec<(usize, ItemStack)>,
+    /// This tick's slots filled with just what the client sent: the slot, what
+    /// the client sent back and the stack stored there.
+    placed: Vec<(usize, ItemStack, ItemStack)>,
 }
 
 /// `candidate` with `count`, if the client shown it would send `sent_view`.
@@ -54,6 +55,8 @@ impl CreativeEcho {
         others: impl Iterator<Item = &'a ItemStack>,
         view: &mut impl FnMut(&ItemStack) -> Option<ItemStack>,
     ) -> ItemStack {
+        // Written again: whatever was placed there this tick is gone.
+        self.placed.retain(|(placed, ..)| Some(*placed) != slot);
         if let Some(kept) = current.and_then(|c| matching(c, sent_view, view)) {
             return kept;
         }
@@ -71,26 +74,29 @@ impl CreativeEcho {
             }
         }
         if let Some(slot) = slot {
-            self.placed.push((slot, sent_view.clone()));
+            self.placed.push((slot, sent_view.clone(), sent.clone()));
         }
         sent
     }
 
     /// `old` left `slot`, or lost part of its count. A client moving a stack
     /// may fill the new slot before it empties the old one: then this returns
-    /// that slot with the stack it should have had.
+    /// that slot with the stack it should have had. `holds` is what a slot has
+    /// now: one that has changed since is left alone.
     pub(super) fn taken(
         &mut self,
         slot: usize,
         old: ItemStack,
+        holds: impl Fn(usize) -> Option<ItemStack>,
         view: &mut impl FnMut(&ItemStack) -> Option<ItemStack>,
     ) -> Option<(usize, ItemStack)> {
         if view(&old).as_ref() == Some(&old) {
             return None;
         }
         for i in 0..self.placed.len() {
-            let (to, sent_view) = &self.placed[i];
+            let (to, sent_view, stored) = &self.placed[i];
             if *to != slot
+                && holds(*to).as_ref() == Some(stored)
                 && let Some(kept) = matching(&old, sent_view, view)
             {
                 let to = *to;
@@ -168,9 +174,12 @@ impl Game<'_> {
         if kept {
             return;
         }
+        let guest = &host.hub.guests[gi];
+        let inventory: Vec<Option<ItemStack>> = (0..46).map(|i| guest.menu_slot(i)).collect();
+        let holds = |i: usize| inventory.get(i).cloned().flatten();
         let hub = &mut host.hub;
         let echo = &mut host.play.entry(conn).or_default().creative_echo;
-        if let Some((to, stack)) = echo.taken(slot, old, &mut |s| shown(hub, s)) {
+        if let Some((to, stack)) = echo.taken(slot, old, holds, &mut |s| shown(hub, s)) {
             host.hub.guests.update(gi, |g| {
                 g.set_menu_slot(to, Some(stack.clone()));
                 g.menu_sent[to] = Some(stack);
@@ -218,7 +227,7 @@ mod tests {
     #[test]
     fn a_stack_picked_up_and_put_down_keeps_what_the_client_never_saw() {
         let mut echo = CreativeEcho::default();
-        assert_eq!(echo.taken(36, hidden(), &mut bare), None);
+        assert_eq!(echo.taken(36, hidden(), |_| None, &mut bare), None);
         assert_eq!(put(&mut echo, 37, None, plain()), hidden());
         // Put down once: the next plain stick is just that.
         assert_eq!(put(&mut echo, 38, None, plain()), plain());
@@ -228,7 +237,25 @@ mod tests {
     fn a_move_that_fills_the_new_slot_first_keeps_it_too() {
         let mut echo = CreativeEcho::default();
         assert_eq!(put(&mut echo, 9, None, plain()), plain());
-        assert_eq!(echo.taken(36, hidden(), &mut bare), Some((9, hidden())));
+        let holds = |i| (i == 9).then(plain);
+        assert_eq!(
+            echo.taken(36, hidden(), holds, &mut bare),
+            Some((9, hidden()))
+        );
+    }
+
+    #[test]
+    fn a_slot_filled_again_since_is_left_alone() {
+        let diamond = ItemStack::new("minecraft:diamond", 1);
+        let mut echo = CreativeEcho::default();
+        put(&mut echo, 9, None, plain());
+        put(&mut echo, 9, Some(&plain()), diamond.clone());
+        let holds = |_| Some(diamond.clone());
+        assert_eq!(echo.taken(36, hidden(), holds, &mut bare), None);
+        // Emptied, or changed by the server, is left alone too.
+        let mut echo = CreativeEcho::default();
+        put(&mut echo, 9, None, plain());
+        assert_eq!(echo.taken(36, hidden(), |_| None, &mut bare), None);
     }
 
     #[test]
