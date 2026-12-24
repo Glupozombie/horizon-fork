@@ -820,6 +820,26 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         }
         Ok(old)
     }
+    /// `set_block_raw` of every cell from `y` up to `top`, where neither the blocks there nor `state` are
+    /// air, so no section's non-air count changes.
+    pub fn set_run_raw(
+        &mut self,
+        [x, mut y, z]: [i32; 3],
+        top: i32,
+        state: BlockStateId,
+    ) -> Result<(), TerrainError> {
+        while y <= top {
+            let section = self
+                .blocks
+                .section_index(y)
+                .ok_or(TerrainError::OutsideBuildHeight)?;
+            let len = (16 - (y & 15)).min(top - y + 1);
+            // The count of what was air is not needed: `state` in its place saves looking air up.
+            self.blocks.sections[section].fill_run(x & 15, y & 15, z & 15, len, state, state)?;
+            y += len;
+        }
+        Ok(())
+    }
     /// `set_block_raw`, also resolving the new state's properties for
     /// callers that need them for the heightmaps anyway: after the section
     /// write validates `state`, the same lookup serves both instead of two.

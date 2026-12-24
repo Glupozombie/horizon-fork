@@ -127,6 +127,52 @@ struct Section {
     non_air: u16,
     updates: Vec<u16>,
 }
+/// A section's palette indices of 1, 2 or 4 bits as the 4 bits a block section has, and in `counts` how
+/// often each comes.
+fn nibbles(data: &[u32], width: usize, counts: &mut [u16]) -> Vec<u64> {
+    let spread = |mut x: u64, steps: &[(u32, u64)]| {
+        for (shift, mask) in steps {
+            x = (x | x << shift) & mask;
+        }
+        x
+    };
+    let words: Vec<u64> = match width {
+        1 => (data.iter().flat_map(|word| [word & 0xffff, word >> 16]))
+            .map(|half| {
+                let steps = [
+                    (24, 0x0000_00ff_0000_00ff),
+                    (12, 0x000f_000f_000f_000f),
+                    (6, 0x0303_0303_0303_0303),
+                    (3, 0x1111_1111_1111_1111),
+                ];
+                spread(half.into(), &steps)
+            })
+            .collect(),
+        2 => (data.iter())
+            .map(|&word| {
+                let steps = [
+                    (16, 0x0000_ffff_0000_ffff),
+                    (8, 0x00ff_00ff_00ff_00ff),
+                    (4, 0x0f0f_0f0f_0f0f_0f0f),
+                    (2, 0x3333_3333_3333_3333),
+                ];
+                spread(word.into(), &steps)
+            })
+            .collect(),
+        _ => (data.as_chunks::<2>().0.iter())
+            .map(|pair| u64::from(pair[0]) | u64::from(pair[1]) << 32)
+            .collect(),
+    };
+    let mut pairs = [0u16; 256];
+    for byte in words.iter().flat_map(|word| word.to_le_bytes()) {
+        pairs[usize::from(byte)] += 1;
+    }
+    for (pair, count) in pairs.iter().enumerate().filter(|(_, count)| **count != 0) {
+        counts[pair & 15] += count;
+        counts[pair >> 4] += count;
+    }
+    words
+}
 impl Tile {
     /// The place of a chunk of this tile, unless the GPU left it to the CPU.
     pub fn index(&self, pos: ChunkPos) -> Option<usize> {
@@ -167,18 +213,21 @@ impl Tile {
         } else {
             let data = &self.packed[at..at + 128 * width];
             at += 128 * width;
-            let mask = (1u32 << width) - 1;
             let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4);
-            let per = 64 / bits as usize;
-            let mut words = vec![0u64; 4096usize.div_ceil(per)];
-            let mut indices = (data.iter())
-                .flat_map(|word| (0..32 / width).map(move |k| word >> (k * width) & mask));
-            for word in &mut words {
-                for (k, index) in indices.by_ref().take(per).enumerate() {
-                    *word |= u64::from(index) << (k as u32 * bits);
-                    counts[index as usize] += 1;
+            let words = if width <= 4 {
+                nibbles(data, width, &mut counts)
+            } else {
+                let per = 64 / bits as usize;
+                let mut words = vec![0u64; 4096usize.div_ceil(per)];
+                let mut indices = data.iter().flat_map(|word| word.to_le_bytes());
+                for word in &mut words {
+                    for (k, index) in indices.by_ref().take(per).enumerate() {
+                        *word |= u64::from(index) << (k as u32 * bits);
+                        counts[usize::from(index)] += 1;
+                    }
                 }
-            }
+                words
+            };
             BlockSection::from_packed(palette, counts.clone(), bits as u8, words, registry)
         }
         .map_err(stage("gpu"))?;
@@ -442,5 +491,27 @@ impl ProtoChunk {
             return Some("structures".into());
         }
         None
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn narrow_indices_become_nibbles() {
+        for width in [1, 2, 4] {
+            let index = |i: usize| (i * i / 7 + i / 300) as u32 & ((1 << width) - 1);
+            let mut data = vec![0u32; 128 * width];
+            for i in 0..4096 {
+                data[i * width / 32] |= index(i) << (i * width % 32);
+            }
+            let mut counts = vec![0u16; 1 << width];
+            let words = super::nibbles(&data, width, &mut counts);
+            for i in 0..4096 {
+                assert_eq!(words[i / 16] >> (i % 16 * 4) & 15, u64::from(index(i)));
+            }
+            for (value, count) in counts.iter().enumerate() {
+                let held = (0..4096).filter(|&i| index(i) == value as u32).count();
+                assert_eq!(usize::from(*count), held);
+            }
+        }
     }
 }

@@ -86,6 +86,19 @@ pub trait PlacementContext {
     ) -> Result<(), PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// `set_section_block` of every cell from `position` up to `top`, where neither the blocks there nor
+    /// `state` are air.
+    fn set_section_run(
+        &mut self,
+        [x, y, z]: [i32; 3],
+        top: i32,
+        state: crate::registry::BlockStateId,
+    ) -> Result<(), PlacementQueryError> {
+        for y in y..=top {
+            self.set_section_block([x, y, z], state)?;
+        }
+        Ok(())
+    }
     /// ChunkAccess.setBlockState(pos, state, false) in generation (a
     /// ProtoChunk write with its heightmaps, no neighbour or block-entity
     /// effects), as mods' structure processors write past their template.

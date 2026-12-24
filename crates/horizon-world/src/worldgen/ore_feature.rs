@@ -239,6 +239,24 @@ impl OreFeature {
         }
         Ok(false)
     }
+    /// Which targets of a pure-rule ore match `state` at `p`, a bit each.
+    fn matched(
+        &self,
+        matches: &mut TargetMemo,
+        heights: &[(i32, i32)],
+        state: BlockStateId,
+        p: [i32; 3],
+        random: &mut impl RandomSource,
+    ) -> u32 {
+        let ranges = heights.iter().enumerate().fold(0u64, |m, (i, &(lo, hi))| {
+            m | u64::from(lo <= p[1] && p[1] <= hi) << i
+        });
+        matches.get(state, ranges, || {
+            (self.targets.iter().enumerate()).fold(0u32, |m, (i, (rule, _))| {
+                m | u32::from(rule.test(state, p, random)) << i
+            })
+        })
+    }
     fn do_place<W: FeatureWorld + PlacementContext>(
         &self,
         world: &mut W,
@@ -360,6 +378,49 @@ impl OreFeature {
                         .section_run([x, lo, z], hi, &mut states)
                         .map_err(FeatureExecutionError::Query)?;
                 }
+                if let (true, true, Some(heights)) = (can_write, self.discard <= 0.0, &self.heights)
+                {
+                    // Nothing random and no neighbour decides a cell: equal targets go in as runs.
+                    let mut run: Option<(i32, BlockStateId)> = None;
+                    for (y, &state) in (lo..=hi).zip(&states) {
+                        let target = state.and_then(|state| {
+                            let matched =
+                                self.matched(&mut matches, heights, state, [x, y, z], random);
+                            let (_, target) = self.targets.get(matched.trailing_zeros() as usize)?;
+                            Some((state, *target))
+                        });
+                        if let Some((from, block)) = run
+                            && target.is_none_or(|(_, target)| target != block)
+                        {
+                            world
+                                .set_section_run([x, from, z], y - 1, block)
+                                .map_err(FeatureExecutionError::Query)?;
+                            run = None;
+                        }
+                        let Some((state, target)) = target else {
+                            continue;
+                        };
+                        placed += 1;
+                        if self.air.contains(&state) || self.air.contains(&target) {
+                            if let Some((from, block)) = run.take() {
+                                world
+                                    .set_section_run([x, from, z], y - 1, block)
+                                    .map_err(FeatureExecutionError::Query)?;
+                            }
+                            world
+                                .set_section_block([x, y, z], target)
+                                .map_err(FeatureExecutionError::Query)?;
+                        } else if run.is_none() {
+                            run = Some((y, target));
+                        }
+                    }
+                    if let Some((from, block)) = run {
+                        world
+                            .set_section_run([x, from, z], hi, block)
+                            .map_err(FeatureExecutionError::Query)?;
+                    }
+                    continue;
+                }
                 for y in lo..=hi {
                     let p = [x, y, z];
                     if !can_write
@@ -377,20 +438,7 @@ impl OreFeature {
                     };
                     let Some(state) = state else { continue };
                     let matched = match &self.heights {
-                        Some(heights) => {
-                            let ranges =
-                                heights.iter().enumerate().fold(0u64, |m, (i, &(lo, hi))| {
-                                    m | u64::from(lo <= p[1] && p[1] <= hi) << i
-                                });
-                            matches.get(state, ranges, || {
-                                self.targets
-                                    .iter()
-                                    .enumerate()
-                                    .fold(0u32, |m, (i, (rule, _))| {
-                                        m | u32::from(rule.test(state, p, random)) << i
-                                    })
-                            })
-                        }
+                        Some(heights) => self.matched(&mut matches, heights, state, p, random),
                         None => u32::MAX,
                     };
                     for (i, (rule, target)) in self.targets.iter().enumerate() {

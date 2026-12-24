@@ -401,6 +401,40 @@ impl<T: Clone + PartialEq> BlockBiomeChunk<T> {
     }
 }
 
+horizon_simd::kernel! {
+    /// The nearest corner, the first of equals, of a cell's blocks by their quarter steps on Y, Z and X.
+    fn nearest_corners<'a, S: Simd>(_s: S, fiddles: &'a [[f64; 3]; 8]) -> [[[u64; 4]; 4]; 4] {
+        // A block's offset in a cell is a quarter step on each axis, so each corner's squared term takes
+        // four values per axis.
+        let mut squares = [[[0.0f64; 4]; 8]; 3];
+        for (axis, squares) in squares.iter_mut().enumerate() {
+            for (corner, squares) in squares.iter_mut().enumerate() {
+                let offset = f64::from((corner >> (2 - axis) & 1) as u8);
+                for (step, square) in squares.iter_mut().enumerate() {
+                    let d = (step as f64 / 4.0 - offset) + fiddles[corner][axis];
+                    *square = d * d;
+                }
+            }
+        }
+        let [xs, ys, zs] = squares;
+        let mut all = [[[0u64; 4]; 4]; 4];
+        for (y, plane) in all.iter_mut().enumerate() {
+            for (z, nearest) in plane.iter_mut().enumerate() {
+                let mut best = [f64::INFINITY; 4];
+                for corner in 0..8 {
+                    let zy = zs[corner][z] + ys[corner][y];
+                    for i in 0..4 {
+                        let distance = zy + xs[corner][i];
+                        let nearer = best[i] > distance;
+                        best[i] = if nearer { distance } else { best[i] };
+                        nearest[i] = if nearer { corner as u64 } else { nearest[i] };
+                    }
+                }
+            }
+        }
+        all
+    }
+}
 /// Bake the 26.4 `CachedChunkBiomeResolver` result for one chunk. The source
 /// closure receives absolute quart coordinates, including the one-cell margin
 /// around the target chunk.
@@ -462,6 +496,7 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
     const CELL_SPAN: [(usize, usize); 5] = [(0, 2), (2, 6), (6, 10), (10, 14), (14, 16)];
     let section_count = (height / 16) as usize;
     let mut sections = Vec::with_capacity(section_count);
+    let isa = horizon_simd::Isa::detect();
 
     for sec_idx in 0..section_count {
         let qy_base = sec_idx * 4;
@@ -511,34 +546,11 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
                         continue;
                     }
                     let fiddles = corner_cells.map(|[x, y, z]| fiddle_at(x, qy_base + y, z));
-                    // A block's offset in a cell is a quarter step on each axis, so
-                    // each corner's squared term takes four values per axis.
-                    let squares = |axis: usize| -> [[f64; 4]; 8] {
-                        std::array::from_fn(|corner| {
-                            let offset = ((corner >> (2 - axis)) & 1) as u8;
-                            std::array::from_fn(|step| {
-                                let f = step as f64 / 4.0;
-                                let d = (f - f64::from(offset)) + fiddles[corner][axis];
-                                d * d
-                            })
-                        })
-                    };
-                    let (xs, ys, zs) = (squares(0), squares(1), squares(2));
+                    let nearest = nearest_corners(isa, &fiddles);
                     let step = |local: usize| (local + 2) & 3;
                     for ly in ly0..ly1 {
                         for lz in lz0..lz1 {
-                            // The nearest corner, the first of equals, of a row's four steps at once.
-                            let mut best = [f64::INFINITY; 4];
-                            let mut nearest = [0u64; 4];
-                            for corner in 0..8 {
-                                let zy = zs[corner][step(lz)] + ys[corner][step(ly)];
-                                for i in 0..4 {
-                                    let distance = zy + xs[corner][i];
-                                    let nearer = best[i] > distance;
-                                    best[i] = if nearer { distance } else { best[i] };
-                                    nearest[i] = if nearer { corner as u64 } else { nearest[i] };
-                                }
-                            }
+                            let nearest = &nearest[step(ly)][step(lz)];
                             let row = (ly << 8) | (lz << 4);
                             for lx in lx0..lx1 {
                                 ids[row | lx] = corners[nearest[step(lx)] as usize];
