@@ -206,6 +206,15 @@ impl RangeChoiceSampler {
     }
 }
 impl DensitySampler for RangeChoiceSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Choice {
+            input: &self.input,
+            min: self.min_inclusive,
+            max: self.max_exclusive,
+            inside: &self.when_in_range,
+            outside: &self.when_out_of_range,
+        })
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(vec![
             &self.input,
@@ -393,6 +402,13 @@ fn interpolate(alpha: f32, first: f32, second: f32) -> f32 {
     }
 }
 impl DensitySampler for LerpSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Lerp {
+            alpha: &self.alpha,
+            first: &self.first,
+            second: &self.second,
+        })
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         let mut inputs = vec![&self.alpha];
         if let DensityValue::Sampler(first) = &self.first {
@@ -561,6 +577,13 @@ impl IntervalSelectSampler {
     }
 }
 impl DensitySampler for IntervalSelectSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::IntervalSelect {
+            input: &self.input,
+            thresholds: &self.thresholds,
+            branches: &self.branches,
+        })
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(
             std::iter::once(&self.input)

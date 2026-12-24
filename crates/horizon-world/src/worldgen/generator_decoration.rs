@@ -1614,6 +1614,19 @@ impl PlacementContext for World<'_> {
         self.raise_floor_bound(position);
         Ok(())
     }
+    fn section_run(
+        &mut self,
+        [x, y, z]: [i32; 3],
+        top: i32,
+        states: &mut Vec<Option<BlockStateId>>,
+    ) -> Result<(), PlacementQueryError> {
+        let (min, max) = (self.min_y()?, self.max_y()?);
+        let chunk = self.region.chunk(x >> 4, z >> 4)?;
+        states.extend(std::iter::repeat_n(None, (y..=top.min(min - 1)).count()));
+        chunk.column_states(x, z, y.max(min)..=top.min(max), |s| states.push(Some(s)));
+        states.extend(std::iter::repeat_n(None, (y.max(max + 1)..=top).count()));
+        Ok(())
+    }
     /// BulkSectionAccess write: section storage only, no heightmap updates.
     fn set_section_block(
         &mut self,

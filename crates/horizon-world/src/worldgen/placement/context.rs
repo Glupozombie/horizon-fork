@@ -66,6 +66,18 @@ pub trait PlacementContext {
         }
         self.block_state(position).map(Some)
     }
+    /// `section_block` of every cell from `position` up to `top`, added to `states`.
+    fn section_run(
+        &mut self,
+        [x, y, z]: [i32; 3],
+        top: i32,
+        states: &mut Vec<Option<crate::registry::BlockStateId>>,
+    ) -> Result<(), PlacementQueryError> {
+        for y in y..=top {
+            states.push(self.section_block([x, y, z])?);
+        }
+        Ok(())
+    }
     /// Raw LevelChunkSection write: no heightmap, light, POI or neighbor effects.
     fn set_section_block(
         &mut self,

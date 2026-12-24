@@ -389,6 +389,22 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             fluid_ticks: ProtoChunkTicks::default(),
         })
     }
+    /// Gives a new chunk its whole terrain, made elsewhere. One entry a section,
+    /// and the heightmaps by [`HeightmapType`].
+    pub(crate) fn fill_with(
+        &mut self,
+        sections: Vec<BlockSection<'r>>,
+        non_air: Vec<u16>,
+        heightmaps: [Option<Heightmap>; 6],
+        postprocessing: Vec<Vec<u16>>,
+    ) {
+        let count = self.blocks.sections.len();
+        assert!([sections.len(), non_air.len(), postprocessing.len()] == [count; 3]);
+        self.blocks.sections = sections;
+        self.blocks.non_air = non_air;
+        self.heightmaps = heightmaps;
+        self.postprocessing = postprocessing;
+    }
     pub(crate) fn registry(&self) -> &BlockRegistry {
         self.blocks.registry
     }
@@ -605,6 +621,29 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
     pub fn block(&self, x: i32, y: i32, z: i32) -> BlockStateId {
         self.blocks.block(x, y, z)
     }
+    /// `block` of a column's cells, looking each section up once.
+    #[inline]
+    pub(crate) fn column_states(
+        &self,
+        x: i32,
+        z: i32,
+        rows: std::ops::RangeInclusive<i32>,
+        mut each: impl FnMut(BlockStateId),
+    ) {
+        let (mut y, top) = rows.into_inner();
+        while y <= top {
+            let end = (y | 15).min(top);
+            let section = self.blocks.section_index(y);
+            for y in y..=end {
+                each(match section {
+                    None => self.blocks.void_air,
+                    Some(i) if self.blocks.non_air[i] == 0 => self.blocks.air,
+                    Some(i) => self.blocks.sections[i].state(local_index(x, y, z)),
+                });
+            }
+            y = end + 1;
+        }
+    }
     /// The states of the 16-block section starting at block `y` (a multiple
     /// of 16 inside this chunk), in `(y << 8) | (z << 4) | x` order, read in
     /// one pass; false (and `out` untouched) when `y` is not such a start.
@@ -616,6 +655,17 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             }
             _ => false,
         }
+    }
+    /// The section starting at block `y` as it is stored, `(bits, words, palette)` in vanilla's layout, when it
+    /// holds several states, each still in use, in the fewest bits for them.
+    pub fn section_packed(&self, y: i32) -> Option<(u8, &[u64], &[BlockStateId])> {
+        let index = self.blocks.section_index(y).filter(|_| y & 15 == 0)?;
+        if self.blocks.non_air[index] == 0 {
+            return None;
+        }
+        let (bits, words, palette, counts) = self.blocks.sections[index].packed_palette()?;
+        let fits = palette.len().next_power_of_two().trailing_zeros().max(4) == u32::from(bits);
+        (fits && !counts.contains(&0)).then_some((bits, words, palette))
     }
     /// `FeatureWorld::scan_column` in this chunk: an all-air section is
     /// tested once, a mixed one read without looking the section up per block.
