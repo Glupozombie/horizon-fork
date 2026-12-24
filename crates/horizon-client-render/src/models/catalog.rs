@@ -1670,6 +1670,16 @@ mod plain_cube_tests {
                 .collect()
         };
         assert!(plain_cube(&cube()));
+        // Block state rotations (sand has four) turn the squares without reshaping them.
+        for turns in (0..64).map(|i: u8| [i / 16, i / 4 % 4, i % 4]) {
+            let faces: Vec<_> =
+                bake_model_transformed(&model, BlockModelTransform::new(turns, false))
+                    .unwrap()
+                    .into_iter()
+                    .map(|quad| BakedFace::new(quad, 0, true, false, None))
+                    .collect();
+            assert!(plain_cube(&faces), "{turns:?}");
+        }
         let mut holed = cube();
         holed[0].opaque = false;
         assert!(!plain_cube(&holed));
