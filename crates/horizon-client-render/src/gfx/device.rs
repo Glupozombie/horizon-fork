@@ -99,7 +99,8 @@ impl wgpu::rwh::HasDisplayHandle for WindowDisplay {
 /// build's; `wgpu_backend`: whether `WGPU_BACKEND` is set, which picks the backends itself.
 /// Auto tries DirectX 12 first on Windows ARM64, the x64 build emulated there included,
 /// then Vulkan, based on the device losses seen there (#7513). Other
-/// Windows systems try Vulkan, then DirectX 12, then OpenGL; Linux tries Vulkan then
+/// Windows systems try Vulkan, then DirectX 12, then OpenGL (`open_backend` skips Vulkan on
+/// the NVIDIA GPUs and drivers it goes wrong on); Linux tries Vulkan then
 /// OpenGL. Each is tried when the one before has no surface, adapter or device. A native
 /// crash in the driver can't be caught in the game; the launcher switches the setting to
 /// DirectX 12 after one at the renderer's start on Vulkan (#746) or, on Windows, OpenGL
@@ -664,10 +665,24 @@ pub(crate) fn skip_vulkan_for_old_nvidia(
         && nvidia_driver_major(&info.driver_info)
             .is_some_and(|major| major < OLD_NVIDIA_VULKAN_MAJOR)
 }
+/// Whether `Auto` must skip this Vulkan adapter: on Windows, a GeForce 10 series GPU (Pascal)
+/// drew everything a pass reads back, the world and what a menu blurs, as coloured blocks on
+/// Vulkan (#27779, GTX 1070 on 582.78), and DirectX 12 drew it right. NVIDIA's driver there
+/// has no `VK_EXT_pageable_device_local_memory`, and other Vulkan games show the same blocks. A
+/// stopgap: an explicit Vulkan choice is respected.
+pub(crate) fn skip_vulkan_on_pascal(api: GraphicsApi, os: &str, info: &wgpu::AdapterInfo) -> bool {
+    /// PCI device ids of GP102 to GP108.
+    const PASCAL: std::ops::RangeInclusive<u32> = 0x1b00..=0x1d7f;
+    api == GraphicsApi::Auto
+        && os == "windows"
+        && info.backend == wgpu::Backend::Vulkan
+        && info.vendor == 0x10de
+        && PASCAL.contains(&info.device)
+}
 /// Opens a device on `backends` alone: its surface, adapter and device, or what
 /// stopped it. `allow_nonconformant` is `open_with_retry`'s second try; a
 /// software adapter is taken only when `allow_cpu`. `policy_api` is `Auto` (or the
-/// explicit API with `WGPU_BACKEND` disabled) for the old NVIDIA Vulkan guard.
+/// explicit API with `WGPU_BACKEND` disabled) for the NVIDIA Vulkan guards.
 async fn open_backend(
     backends: wgpu::Backends,
     target: &mut RendererWindow<'_>,
@@ -723,6 +738,17 @@ async fn open_backend(
             "Vulkan on {} with NVIDIA driver {} is too old and crashes in the driver; falling back",
             adapter_info.name,
             adapter_info.driver_info.trim()
+        )));
+    }
+    if skip_vulkan_on_pascal(policy_api, std::env::consts::OS, &adapter_info) {
+        log::warn!(
+            "Horizon renderer: skipping {} on Vulkan: its driver can draw the picture as coloured \
+             blocks (#27779); trying the next backend",
+            adapter_info.name
+        );
+        return Err(NoDevice::Failed(format!(
+            "Vulkan on {} can draw the picture as coloured blocks; falling back",
+            adapter_info.name
         )));
     }
     // NoAdapter, so `open_with_retry` asks again: with the non-conformant
@@ -823,7 +849,8 @@ async fn open_backend(
                         .as_ref()
                         .is_none_or(|s| !s.get_capabilities(other).formats.is_empty()),
                     tried: tried.contains(&info)
-                        || skip_vulkan_for_old_nvidia(policy_api, std::env::consts::OS, &info),
+                        || skip_vulkan_for_old_nvidia(policy_api, std::env::consts::OS, &info)
+                        || skip_vulkan_on_pascal(policy_api, std::env::consts::OS, &info),
                 }
             })
             .collect();
@@ -1187,6 +1214,53 @@ mod tests {
             "windows",
             &info(0x10de, wgpu::Backend::Dx12, "425.31")
         ));
+    }
+
+    #[test]
+    fn auto_skips_vulkan_on_windows_pascal_gpus() {
+        use crate::graphics::GraphicsApi::{Auto, Vulkan};
+        let info = |vendor, device, backend| wgpu::AdapterInfo {
+            name: String::new(),
+            vendor,
+            device,
+            device_type: wgpu::DeviceType::DiscreteGpu,
+            device_pci_bus_id: String::new(),
+            driver: "NVIDIA".into(),
+            driver_info: "582.78".into(),
+            backend,
+            subgroup_min_size: 0,
+            subgroup_max_size: 0,
+            transient_saves_memory: None,
+            limit_bucket: None,
+        };
+        let vk = |device| info(0x10de, device, wgpu::Backend::Vulkan);
+        // GTX 1080 Ti, GTX 1070, GTX 1060, GTX 1050, GT 1030, MX330.
+        for device in [0x1b06, 0x1b81, 0x1c03, 0x1c81, 0x1d01, 0x1d56] {
+            assert!(
+                skip_vulkan_on_pascal(Auto, "windows", &vk(device)),
+                "{device:#x}"
+            );
+        }
+        // GTX 980, TITAN V, RTX 2080, GTX 1660, RTX 3080, RTX 4060.
+        for device in [0x13c0, 0x1d81, 0x1e87, 0x2184, 0x2206, 0x2882] {
+            assert!(
+                !skip_vulkan_on_pascal(Auto, "windows", &vk(device)),
+                "{device:#x}"
+            );
+        }
+        let gtx_1070 = vk(0x1b81);
+        assert!(!skip_vulkan_on_pascal(Vulkan, "windows", &gtx_1070));
+        assert!(!skip_vulkan_on_pascal(Auto, "linux", &gtx_1070));
+        for (vendor, backend) in [
+            (0x10de, wgpu::Backend::Dx12),
+            (0x1002, wgpu::Backend::Vulkan),
+        ] {
+            assert!(!skip_vulkan_on_pascal(
+                Auto,
+                "windows",
+                &info(vendor, 0x1b81, backend)
+            ));
+        }
     }
 
     #[test]
