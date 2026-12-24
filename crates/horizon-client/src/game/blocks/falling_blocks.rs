@@ -863,45 +863,53 @@ mod geometry_tests {
     }
 }
 
-/// Cells of the hidden-block lookup: 1024 to a block, so that two blocks exactly a block apart
-/// get keys exactly 1024 apart.
-const LATTICE: f64 = 1024.0;
+/// Cells of the hidden-block lookup: 1024 to a block, so that two blocks a block apart get keys
+/// 1024 apart. The lookup only finds candidates; the positions themselves are then compared.
+const LATTICE: f32 = 1024.0;
 /// Closer to the camera than this, a block's faces can be seen from inside a neighbour.
-const HIDDEN_NEAR: f64 = 3.0;
+const HIDDEN_NEAR: f32 = 3.0;
 
-/// Which of the blocks drawn at `at` (in draw order; None: not an opaque cube, or not drawn)
-/// can't be seen: a later one is drawn at exactly the same place, or one is drawn against each
-/// of its six faces and the camera is not at it.
+/// Which of the blocks drawn at `at` (in draw order; None: not a plain cube, or not drawn) can't
+/// be seen: a later one is drawn at exactly the same place, or one is drawn against each of its
+/// six faces and the camera is not at it. "Exactly" is in the camera-relative `f32`s the vertices
+/// are built from: a neighbour's face is then the very same face, with no gap a pixel could pass.
 fn hidden_cubes(at: &[Option<glam::DVec3>], camera: glam::DVec3) -> Vec<bool> {
-    let key = |p: glam::DVec3| (p * LATTICE).round().as_i64vec3();
+    let drawn: Vec<_> = at
+        .iter()
+        .map(|p| p.map(|p| (p - camera).as_vec3()))
+        .collect();
+    let key = |p: glam::Vec3| (p * LATTICE).round().as_ivec3();
     let mut cells = horizon_client::fast_hash::FxHashMap::default();
-    cells.reserve(at.len());
-    for (i, p) in at.iter().enumerate() {
+    cells.reserve(drawn.len());
+    for (i, p) in drawn.iter().enumerate() {
         if let Some(p) = p {
             // Equal depth passes, so of blocks in one place the last drawn is the one seen.
             cells.insert(key(*p), i);
         }
     }
-    let step = LATTICE as i64;
-    let sides = [
-        glam::I64Vec3::X,
-        glam::I64Vec3::Y,
-        glam::I64Vec3::Z,
-        glam::I64Vec3::NEG_X,
-        glam::I64Vec3::NEG_Y,
-        glam::I64Vec3::NEG_Z,
-    ];
-    at.iter()
+    let step = LATTICE as i32;
+    drawn
+        .iter()
         .enumerate()
         .map(|(i, p)| {
-            p.is_some_and(|p| {
-                let k = key(p);
-                cells.get(&k) != Some(&i)
-                    || (p + 0.5 - camera).length_squared() > HIDDEN_NEAR * HIDDEN_NEAR
-                        && sides
-                            .iter()
-                            .all(|&side| cells.contains_key(&(k + side * step)))
-            })
+            let Some(p) = *p else {
+                return false;
+            };
+            let k = key(p);
+            if cells.get(&k).is_some_and(|&j| j != i && drawn[j] == Some(p)) {
+                return true;
+            }
+            (p + 0.5).length_squared() > HIDDEN_NEAR * HIDDEN_NEAR
+                && (0..3).all(|axis| {
+                    let mut unit = glam::Vec3::ZERO;
+                    unit[axis] = 1.0;
+                    let mut cell = glam::IVec3::ZERO;
+                    cell[axis] = step;
+                    let at_key = |k| cells.get(&k).and_then(|&j| drawn[j]);
+                    // The neighbour's near face is this block's far one, and the other way.
+                    at_key(k + cell).is_some_and(|q| q == p + unit)
+                        && at_key(k - cell).is_some_and(|q| q + unit == p)
+                })
         })
         .collect()
 }
@@ -978,22 +986,33 @@ mod hidden_tests {
     use super::hidden_cubes;
     use glam::DVec3;
 
-    /// In a 3x3x3 pile only the middle block is out of sight, unless the camera is at it, and
-    /// of two blocks in one place only the later one shows.
-    #[test]
-    fn only_enclosed_and_covered_blocks_are_hidden() {
-        let mut at: Vec<_> = (0..27)
+    /// A 3x3x3 pile, its middle block 13.
+    fn pile() -> Vec<Option<DVec3>> {
+        (0..27)
             .map(|i| {
                 let p = DVec3::new(f64::from(i % 3), f64::from(i / 9), f64::from(i / 3 % 3));
-                Some(p + DVec3::new(0.0, 0.123_456_7, 0.0))
+                Some(p + DVec3::new(0.0, 0.125, 0.0))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Only the middle block of a pile is out of sight, unless the camera is at it, and of two
+    /// blocks in one place only the later one shows. A neighbour a hair off leaves a gap.
+    #[test]
+    fn only_enclosed_and_covered_blocks_are_hidden() {
+        let far = DVec3::new(0.0, 0.0, -20.0);
+        let hidden = |at: &[Option<DVec3>], camera| {
+            let hidden = hidden_cubes(at, camera);
+            (0..at.len()).filter(|&i| hidden[i]).collect::<Vec<_>>()
+        };
+        let mut at = pile();
         at.push(at[0]);
-        let far = hidden_cubes(&at, DVec3::new(0.0, 0.0, -20.0));
-        let hidden: Vec<_> = (0..at.len()).filter(|&i| far[i]).collect();
-        assert_eq!(hidden, [0, 13]);
-        let near = hidden_cubes(&at, DVec3::new(1.5, 1.5, 1.5));
-        assert!(!near[13]);
+        assert_eq!(hidden(&at, far), [0, 13]);
+        assert_eq!(hidden(&at, DVec3::new(1.5, 1.5, 1.5)), [0]);
+        for neighbour in [12, 14, 4, 22, 10, 16] {
+            let mut at = pile();
+            at[neighbour] = at[neighbour].map(|p| p + DVec3::splat(1.0 / 4096.0));
+            assert!(hidden(&at, far).is_empty());
+        }
     }
 }
-

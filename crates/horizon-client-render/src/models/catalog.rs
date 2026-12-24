@@ -206,6 +206,34 @@ impl Interned for Bound {
         })
     }
 }
+/// Six faces, one over each whole side of the unit cube, each drawn without a hole.
+fn plain_cube(faces: &[BakedFace]) -> bool {
+    faces.len() == 6
+        && (0..3).all(|axis| {
+            [0.0, 1.0]
+                .iter()
+                .all(|&side| faces.iter().any(|face| covers_side(face, axis, side)))
+        })
+}
+
+/// Whether `face` alone covers the side of the unit cube at `side` on `axis`, every texel of it
+/// opaque. A model's `render_type` picks a pass without reading the texels, so such a face is
+/// taken to have holes.
+fn covers_side(face: &BakedFace, axis: usize, side: f32) -> bool {
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    matches!(face.quad.render_type, None | Some(RenderType::Unsupported))
+        && face.opaque
+        && !face.translucent
+        && [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+            .iter()
+            .all(|&[a, b]| {
+                face.quad
+                    .positions
+                    .iter()
+                    .any(|p| p[axis] == side && p[u] == a && p[v] == b)
+            })
+}
+
 /// Empty by default: no state has a model (a dedicated server, which draws
 /// nothing).
 #[derive(Default)]
@@ -766,33 +794,24 @@ impl StateModels {
         bounds.get(*definition).copied().flatten()
     }
 
-    /// Whether every alternative `state` can draw is an opaque unit cube: nothing behind it
-    /// shows through, and nothing of it reaches out of its block.
+    /// Whether `state` draws, whichever alternative it picks, a plain full cube: six faces, one
+    /// covering each whole side with opaque texels. Nothing behind it shows through, and nothing
+    /// of it reaches out of its block.
     pub fn opaque_cube(&self, state: BlockStateId) -> bool {
-        const SIDES: [(usize, f32); 6] =
-            [(0, 0.0), (0, 1.0), (1, 0.0), (1, 1.0), (2, 0.0), (2, 1.0)];
         let Some((definition, _)) = self.state(state) else {
             return false;
         };
-        if self.render_bounds(state) != Some([[0.0; 3], [1.0; 3]]) {
+        // A multipart state none of whose parts match draws nothing.
+        if self
+            .collect_seeded(state, 0)
+            .map_or(true, |models| models.is_empty())
+        {
             return false;
         }
         let mut cube = true;
         // `map` visits every choice, without consuming the render RNG.
         self.choices[*definition].map(|&index| {
-            let faces = &self.baked[index as usize].1.faces;
-            cube &= SIDES.iter().all(|&(axis, side)| {
-                faces.iter().any(|face| {
-                    let p = face.quad.positions;
-                    let spans =
-                        |a: usize| p.iter().any(|p| p[a] == 0.0) && p.iter().any(|p| p[a] == 1.0);
-                    face.opaque
-                        && !face.translucent
-                        && p.iter().all(|p| p[axis] == side)
-                        && spans((axis + 1) % 3)
-                        && spans((axis + 2) % 3)
-                })
-            });
+            cube &= plain_cube(&self.baked[index as usize].1.faces);
         });
         cube
     }
@@ -1621,3 +1640,43 @@ mod bounds_tests;
 #[cfg(test)]
 #[path = "catalog/standalone_tests.rs"]
 mod standalone_tests;
+
+#[cfg(test)]
+mod plain_cube_tests {
+    use super::*;
+    use horizon_assets::{
+        bake::{BlockModelTransform, bake_model_transformed},
+        model::CuboidModel,
+        resolve::ModelLibrary,
+    };
+
+    /// Only six whole, hole-free sides hide what is behind them.
+    #[test]
+    fn a_partial_holed_or_forced_solid_face_is_no_plain_cube() {
+        let faces: serde_json::Map<String, serde_json::Value> = Direction::ALL
+            .into_iter()
+            .map(|d| (d.name().to_owned(), serde_json::json!({"texture":"#all"})))
+            .collect();
+        let model = CuboidModel::from_json(&serde_json::json!({"textures":{"all":"horizon:probe"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":faces}]}).to_string()).unwrap();
+        let library = ModelLibrary::new([("horizon:cube".to_owned(), model)].into()).unwrap();
+        let model = library.resolve("horizon:cube").unwrap();
+        let cube = || -> Vec<BakedFace> {
+            bake_model_transformed(&model, BlockModelTransform::new([0; 3], false))
+                .unwrap()
+                .into_iter()
+                .map(|quad| BakedFace::new(quad, 0, true, false, None))
+                .collect()
+        };
+        assert!(plain_cube(&cube()));
+        let mut holed = cube();
+        holed[0].opaque = false;
+        assert!(!plain_cube(&holed));
+        let mut forced = cube();
+        forced[0].quad.render_type = Some(RenderType::Solid);
+        assert!(!plain_cube(&forced));
+        let mut partial = cube();
+        partial[0].quad.positions[0] = partial[0].quad.positions[0].map(|c| c.max(0.5));
+        assert!(!plain_cube(&partial));
+        assert!(!plain_cube(&cube()[..5]));
+    }
+}
