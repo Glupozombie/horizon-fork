@@ -112,6 +112,8 @@ fn a_server_cannot_make_players_without_end() {
         assert_eq!(remote.chat_sessions.len() as u128, most);
         assert_eq!(remote.tab_players.len() as u128, most);
         assert!(!remote.tab_players.contains_key(&(1000 + most)));
+        // The names go with the list: a player left out has none kept.
+        assert_eq!(remote.players.len() as u128, most);
     });
 }
 

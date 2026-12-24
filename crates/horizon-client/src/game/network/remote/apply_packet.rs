@@ -2334,7 +2334,9 @@ impl Game<'_> {
                                 None => {}
                             }
                         }
-                        if let Some(name) = e.name {
+                        if let Some(name) = e.name
+                            && r.tab_players.contains_key(&e.uuid)
+                        {
                             r.players.insert(e.uuid, name);
                         }
                     }
