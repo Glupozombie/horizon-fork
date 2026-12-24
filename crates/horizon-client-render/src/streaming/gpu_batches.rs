@@ -90,6 +90,38 @@ struct Shared<W: Work> {
     counts: Arc<Counts>,
 }
 impl<W: Work> Shared<W> {
+    fn new(work: W) -> Self {
+        Self {
+            work,
+            state: Mutex::new(State {
+                filling: None,
+                free: Vec::new(),
+                awake: false,
+                wanted: false,
+                closed: false,
+            }),
+            changed: Condvar::new(),
+            open: AtomicBool::new(false),
+            comparing: AtomicBool::new(true),
+            counts: Arc::default(),
+        }
+    }
+    /// Whether the CPU must do a job of column `x` `z` too, and its result be used. One column in 256 always
+    /// is, as a data or resource pack can bring the proven shaders something new; and once a result was wrong,
+    /// all that are still to be used.
+    fn compares(&self, x: i32, z: i32) -> bool {
+        (x | z) & 15 == 0 || self.comparing.load(Relaxed) || self.counts.wrong.load(Relaxed) > 0
+    }
+    fn compared(&self, wrong: Option<String>) {
+        match wrong {
+            None => self.counts.compared.fetch_add(1, Relaxed),
+            Some(what) => {
+                log::error!("Horizon: {} from the GPU: {what}", W::NAME);
+                self.open.store(false, Relaxed);
+                self.counts.wrong.fetch_add(1, Relaxed)
+            }
+        };
+    }
     fn lock(&self) -> MutexGuard<'_, State<W>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -104,20 +136,7 @@ impl<W: Work> Batches<W> {
     /// Starts to compile `program`. `folder` is where the compiled shaders are kept. With `compare`, every
     /// job is done on the CPU too, even once the GPU has proven itself.
     pub fn open(work: W, program: Program, folder: PathBuf, compare: bool) -> Result<Self, Error> {
-        let shared = Arc::new(Shared {
-            work,
-            state: Mutex::new(State {
-                filling: None,
-                free: Vec::new(),
-                awake: false,
-                wanted: false,
-                closed: false,
-            }),
-            changed: Condvar::new(),
-            open: AtomicBool::new(false),
-            comparing: AtomicBool::new(true),
-            counts: Arc::default(),
-        });
+        let shared = Arc::new(Shared::new(work));
         let its = shared.clone();
         let thread = std::thread::Builder::new()
             .name(format!("gpu {}", W::NAME))
@@ -388,20 +407,38 @@ impl<W: Work> Made<W> {
         &self.results.lent.shared.work
     }
     /// Whether the job, of column `x` `z`, must be done on the CPU too: its result is then the one to use,
-    /// and [`Self::compared`] is told whether they are the same. One column in 256 always is, as a data or
-    /// resource pack can bring the proven shaders something new.
+    /// and [`Self::compared`] is told whether they are the same.
     pub fn comparing(&self, x: i32, z: i32) -> bool {
-        (x | z) & 15 == 0 || self.results.lent.shared.comparing.load(Relaxed)
+        self.results.lent.shared.compares(x, z)
     }
     pub fn compared(&self, wrong: Option<String>) {
-        let shared = &self.results.lent.shared;
-        match wrong {
-            None => shared.counts.compared.fetch_add(1, Relaxed),
-            Some(what) => {
-                log::error!("Horizon: {} from the GPU: {what}", W::NAME);
-                shared.open.store(false, Relaxed);
-                shared.counts.wrong.fetch_add(1, Relaxed)
-            }
-        };
+        self.results.lent.shared.compared(wrong);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+    impl Work for Nothing {
+        type Filling = ();
+        type Results = ();
+        const NAME: &'static str = "nothing";
+        const PROOF: u64 = 1;
+        fn run(&self, _: &mut Kit, _: &(), _: &Frame) -> Result<Option<()>, Error> {
+            Ok(Some(()))
+        }
+    }
+
+    /// The results of a proven program that workers already have are not used either once one was wrong.
+    #[test]
+    fn a_wrong_result_makes_the_cpu_do_the_rest() {
+        let shared = Shared::new(Nothing);
+        shared.comparing.store(false, Relaxed);
+        shared.compared(None);
+        assert!(shared.compares(0, 0));
+        assert!(!shared.compares(1, 0));
+        shared.compared(Some("a test".into()));
+        assert!(shared.compares(1, 0));
     }
 }
