@@ -1,0 +1,3 @@
+horizon-client game::maps::tests::a_server_cannot_make_maps_without_end lib daily game-boot
+horizon-client game::remote::server_made_state_tests::a_server_cannot_make_advancements_without_end lib daily game-boot
+horizon-client game::remote::server_made_state_tests::a_server_cannot_make_cooldown_groups_without_end lib daily game-boot

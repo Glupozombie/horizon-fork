@@ -3595,7 +3595,7 @@ impl Game<'_> {
     }
 }
 /// The advancements a server can make the client keep; vanilla has about 1,600.
-const MOST_REMOTE_ADVANCEMENTS: usize = 16_384;
+pub(in crate::game) const MOST_REMOTE_ADVANCEMENTS: usize = 16_384;
 
 impl Game<'_> {
     /// `ClientAdvancements.update` (ClientboundUpdateAdvancementsPacket):
@@ -3654,11 +3654,16 @@ impl Game<'_> {
         }
         for &i in &pending {
             let a = &p.added[i];
-            log::warn!(
-                "Couldn't add advancement {} as it's missing parent {}",
-                a.id,
-                a.parent.as_deref().unwrap_or_default()
-            );
+            match a.parent.as_deref() {
+                Some(parent) if !inserted.contains(parent) => log::warn!(
+                    "Couldn't add advancement {} as it's missing parent {parent}",
+                    a.id
+                ),
+                _ => log::warn!(
+                    "Couldn't add advancement {}: the server sent more than {MOST_REMOTE_ADVANCEMENTS}",
+                    a.id
+                ),
+            }
         }
         for (a, insert) in p.added.into_iter().zip(accepted) {
             if !insert {

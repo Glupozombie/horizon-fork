@@ -2892,6 +2892,9 @@ mod previous_game_mode_tests;
 mod respawn_cooldown_tests;
 
 #[cfg(test)]
+mod server_made_state_tests;
+
+#[cfg(test)]
 mod unpredicted_use_tests;
 
 #[cfg(test)]

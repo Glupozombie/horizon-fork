@@ -1,0 +1,80 @@
+//! What a server names, the client keeps only so much of.
+use crate::game::{
+    Game, advancements::MOST_REMOTE_ADVANCEMENTS, native_entity_refs::tests::with_game,
+};
+use horizon_protocol::packets::play::{self, Clientbound as C};
+
+fn cooldown(game: &mut Game<'_>, group: &str, duration: i32) {
+    game.handle_packet(C::Cooldown(play::Cooldown {
+        group: group.to_owned(),
+        duration,
+    }))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_server_cannot_make_cooldown_groups_without_end() {
+    with_game(|game| {
+        let most = super::apply_packet::MOST_REMOTE_COOLDOWNS;
+        for i in 0..=most {
+            cooldown(game, &format!("g:{i}"), 100);
+        }
+        assert_eq!(game.cooldowns.len(), most);
+        assert!(!game.cooldowns.is_on_cooldown(&format!("g:{most}")));
+        // One already there is still updated and removed, which makes room.
+        cooldown(game, "g:1", 200);
+        assert!(game.cooldowns.remaining().any(|(g, t)| &**g == "g:1" && t == 200));
+        cooldown(game, "g:0", 0);
+        cooldown(game, "g:new", 100);
+        assert!(game.cooldowns.is_on_cooldown("g:new"));
+        // The game's own cooldowns (a LAN guest's, a mod's) are not the server's to limit.
+        game.cooldowns.add("g:own".into(), 100);
+        assert!(game.cooldowns.is_on_cooldown("g:own"));
+    });
+}
+
+fn root(id: String, x: f32) -> play::Advancement {
+    play::Advancement {
+        id,
+        parent: None,
+        display: None,
+        requirements: Vec::new(),
+        telemetry: false,
+        x,
+        y: 0.0,
+    }
+}
+
+fn update(game: &mut Game<'_>, reset: bool, added: Vec<play::Advancement>, removed: Vec<String>) {
+    game.handle_packet(C::UpdateAdvancements(play::UpdateAdvancements {
+        reset,
+        added,
+        removed,
+        progress: Vec::new(),
+        show: false,
+    }))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_server_cannot_make_advancements_without_end() {
+    with_game(|game| {
+        let most = MOST_REMOTE_ADVANCEMENTS;
+        let roots = (0..most).map(|i| root(format!("a:{i}"), 0.0)).collect();
+        update(game, true, roots, Vec::new());
+        assert_eq!(game.adv.tree.list.len(), most);
+
+        update(game, false, vec![root("a:new".into(), 0.0)], Vec::new());
+        assert!(!game.adv.tree.by_id.contains_key("a:new"));
+        update(game, false, vec![root("a:0".into(), 3.0)], Vec::new());
+        assert_eq!(game.adv.tree.list.len(), most);
+        assert!(game.adv.tree.by_id.contains_key("a:0"));
+
+        let removed = vec!["a:1".to_owned()];
+        update(game, false, vec![root("a:new".into(), 0.0)], removed);
+        assert_eq!(game.adv.tree.list.len(), most);
+        assert!(game.adv.tree.by_id.contains_key("a:new"));
+    });
+}

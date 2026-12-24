@@ -1,1 +1,0 @@
-horizon-client game::maps::tests::a_server_cannot_make_maps_without_end lib daily game-boot

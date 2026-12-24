@@ -5,6 +5,8 @@ use mod_api::DimensionTransitionCause;
 
 /// The players a server can make the client keep; a whole network's list is a few thousand.
 const MOST_PLAYERS: usize = 8192;
+/// The cooldown groups a server can make the client keep: it names them, and each tick reads them all.
+pub(super) const MOST_REMOTE_COOLDOWNS: usize = 4096;
 
 /// Leaves out the entries for new players past [`MOST_PLAYERS`], of which `held` are kept, and
 /// what no display name or skin needs.
@@ -2070,7 +2072,9 @@ impl Game<'_> {
                 let group: Arc<str> = Arc::from(p.group.as_str());
                 if p.duration == 0 {
                     self.cooldowns.remove(&group);
-                } else {
+                } else if self.cooldowns.len() < MOST_REMOTE_COOLDOWNS
+                    || self.cooldowns.is_on_cooldown(&group)
+                {
                     self.cooldowns.add(group, p.duration);
                 }
             }
