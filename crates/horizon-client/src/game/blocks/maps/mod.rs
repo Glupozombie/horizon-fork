@@ -816,7 +816,7 @@ pub(super) struct Maps {
     lent_base: i32,
     /// The atlas slots holding map textures.
     pub slots: super::atlas_slots::AtlasSlots<i32>,
-    missing: HashSet<i32>,
+    pub(in crate::game) missing: HashSet<i32>,
     /// Block names already warned for an out-of-range `BlockPart::map_color` answer.
     bad_color_warned: HashSet<Arc<str>>,
 }

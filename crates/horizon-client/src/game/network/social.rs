@@ -18,12 +18,15 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 
+/// The names a server can make the social screen remember.
+const MOST_SOCIAL_NAMES: usize = 16_384;
+
 /// `PlayerSocialManager.hiddenPlayers` and the screen's state.
 pub(super) struct Social {
     pub hidden: HashSet<u128>,
     /// `discoveredNamesToUUID`, the other way: the names of the players seen, so a hidden player
     /// who left is still listed by name.
-    names: HashMap<u128, String>,
+    pub names: HashMap<u128, String>,
     /// `PlayerSocialManager.discoveredNamesToUUID`: every player name the tab list has carried,
     /// kept after they leave, so `guessChatUUID` can match a `<Name>` system line.
     discovered: HashMap<String, u128>,
@@ -77,7 +80,7 @@ impl Game<'_> {
     /// `discoveredNamesToUUID`, and stays after the entry is removed.
     pub(super) fn social_add_player(&mut self, id: u128, name: &str) {
         // Names a server made up and took away again stay here, so their number has an end.
-        if self.social.discovered.len() < 16_384 || self.social.discovered.contains_key(name) {
+        if self.social.discovered.len() < MOST_SOCIAL_NAMES || self.social.discovered.contains_key(name) {
             self.social.discovered.insert(name.to_owned(), id);
         }
     }
@@ -166,10 +169,16 @@ impl Game<'_> {
         }
     }
     /// The page's rows, sorted and filtered as `SocialInteractionsPlayerList` does.
-    fn social_view(&mut self) -> SocialView {
+    pub(super) fn social_view(&mut self) -> SocialView {
         let (players, me) = self.social_players();
         for p in &players {
-            self.social.names.insert(p.uuid, p.name.clone());
+            // Kept after a player leaves, for the hidden ones: their number has an end.
+            if self.social.names.len() < MOST_SOCIAL_NAMES
+                || self.social.names.contains_key(&p.uuid)
+                || self.social.hidden.contains(&p.uuid)
+            {
+                self.social.names.insert(p.uuid, p.name.clone());
+            }
         }
         let hidden = self.social.hidden.clone();
         let search = self.social.search.value.to_lowercase();

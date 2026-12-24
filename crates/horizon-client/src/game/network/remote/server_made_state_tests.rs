@@ -85,6 +85,7 @@ fn players(game: &mut Game<'_>, actions: u8, ids: std::ops::Range<u128>) {
     let entries = ids.map(|uuid| play::PlayerInfo {
         uuid,
         name: Some(format!("p{uuid}")),
+        listed: Some(true),
         ..Default::default()
     });
     game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
@@ -104,6 +105,9 @@ fn a_server_cannot_make_players_without_end() {
         // Chat sessions for players never listed leave the list its room.
         players(game, 2, 100_000..100_001 + most);
         players(game, 1, 1000..1001 + most);
+        // One new player twice in one packet, with no room left.
+        players(game, 3, 7..8);
+        players(game, 3, 7..8);
         let remote = game.remote.as_ref().unwrap();
         assert_eq!(remote.chat_sessions.len() as u128, most);
         assert_eq!(remote.tab_players.len() as u128, most);
@@ -124,5 +128,25 @@ fn a_hidden_player_past_the_remembered_names_keeps_their_lines_hidden() {
         game.social.hidden.insert(50_000);
         let line = horizon_client::text::Text::literal("<p50000> hello");
         assert!(game.hides_matched_name(&line));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_server_cannot_grow_the_social_names_or_missing_maps_without_end() {
+    with_game(|game| {
+        let _server = connect_menu_test(game);
+        spawn_menu_test(game);
+        for id in 0..100 {
+            assert!(game.map(id).is_none());
+        }
+        assert!(game.maps.missing.is_empty());
+        game.social.names = (0..16_384).map(|id| (100_000 + id, String::new())).collect();
+        // Added and listed, so the social screen shows them.
+        players(game, 1 | 8, 1..3);
+        game.social.hidden.insert(2);
+        game.social_view();
+        assert_eq!(game.social.names.len(), 16_385);
+        assert!(game.social.names.contains_key(&2));
     });
 }
