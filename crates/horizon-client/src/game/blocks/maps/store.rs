@@ -72,6 +72,11 @@ impl MapStore {
     }
 
     /// Whether this game or the shared table holds map `id`.
+    /// The maps this game holds itself (all of a remote world's).
+    pub(in crate::game) fn len(&self) -> usize {
+        self.local.len()
+    }
+
     pub(in crate::game) fn contains_key(&self, id: i32) -> bool {
         self.local.contains_key(&id) || self.find(id).is_some()
     }

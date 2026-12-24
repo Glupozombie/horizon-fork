@@ -16,8 +16,8 @@ use horizon_core::{
     position::BlockPos,
 };
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod part_color;
 mod store;
@@ -842,6 +842,9 @@ impl Maps {
         self.slots.forget();
     }
 }
+/// The maps a server can make the client keep, 16 KiB of colours each.
+const MOST_REMOTE_MAPS: usize = 4096;
+
 /// `MapColor.getColorFromPackedId` as RGBA bytes (NONE is transparent).
 fn packed_rgba(packed: u8) -> [u8; 4] {
     horizon_client::blocks::map_color_rgba(packed)
@@ -1103,6 +1106,9 @@ impl Game<'_> {
         });
         let dimension = self.dimension_id();
         if !self.maps.data.contains_key(p.map_id) {
+            if self.maps.data.len() >= MOST_REMOTE_MAPS {
+                return;
+            }
             let fresh = MapData::fresh(0.0, 0.0, p.scale.max(0) as u8, dimension);
             self.maps.data.insert(p.map_id, fresh);
         }
@@ -1138,6 +1144,9 @@ impl Game<'_> {
         };
         let dimension = self.dimension_id();
         if !self.maps.data.contains_key(payload.map_id) {
+            if self.maps.data.len() >= MOST_REMOTE_MAPS {
+                return;
+            }
             self.maps
                 .data
                 .insert(payload.map_id, MapData::fresh(0.0, 0.0, 0, dimension));
@@ -2365,6 +2374,25 @@ mod tests {
                 Some(unlocked),
                 "the same flag does not change the revision"
             );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_server_cannot_make_maps_without_end() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_protocol::packets::play::MapItemData;
+        with_client_game(|game| {
+            for map_id in 0..=super::MOST_REMOTE_MAPS as i32 {
+                game.remote_map_item_data(&MapItemData {
+                    map_id,
+                    scale: 0,
+                    locked: false,
+                    decorations: None,
+                    patch: None,
+                });
+            }
+            assert_eq!(game.maps.data.len(), super::MOST_REMOTE_MAPS);
         });
     }
 

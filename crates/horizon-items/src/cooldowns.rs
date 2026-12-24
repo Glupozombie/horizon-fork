@@ -84,6 +84,9 @@ pub fn group(stack: &ItemStack, default: Option<&UseCooldown>) -> Arc<str> {
         .unwrap_or_else(|| Arc::clone(&stack.item))
 }
 
+/// The groups cooling down at once: a server names them, and each tick reads them all.
+const MOST_GROUPS: usize = 4096;
+
 /// `ItemCooldowns`: start and end ticks by group, and the tick counter.
 #[derive(Clone, Debug, Default)]
 pub struct Cooldowns {
@@ -117,6 +120,9 @@ impl Cooldowns {
     }
     /// `addCooldown`.
     pub fn add(&mut self, group: Arc<str>, ticks: i32) {
+        if self.entries.len() >= MOST_GROUPS && !self.entries.contains_key(&group) {
+            return;
+        }
         self.entries.insert(
             group,
             (self.tick_count, self.tick_count.wrapping_add(ticks)),
@@ -154,6 +160,19 @@ impl Cooldowns {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn groups_past_the_most_are_left_out() {
+        let mut c = Cooldowns::default();
+        for i in 0..=MOST_GROUPS {
+            c.add(format!("a:{i}").into(), i32::MAX);
+        }
+        assert!(c.is_on_cooldown("a:0"));
+        assert!(!c.is_on_cooldown(&format!("a:{MOST_GROUPS}")));
+        // One already there can still be set again.
+        c.add("a:0".into(), 0);
+        assert!(!c.is_on_cooldown("a:0"));
+    }
 
     fn stack(item: &str) -> ItemStack {
         ItemStack::new(item, 1)

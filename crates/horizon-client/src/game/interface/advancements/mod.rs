@@ -3594,6 +3594,9 @@ impl Game<'_> {
         revoked
     }
 }
+/// The advancements a server can make the client keep; vanilla has about 1,600.
+const MOST_REMOTE_ADVANCEMENTS: usize = 16_384;
+
 impl Game<'_> {
     /// `ClientAdvancements.update` (ClientboundUpdateAdvancementsPacket):
     /// the server's advancements replace or join the tree, each changed one
@@ -3635,7 +3638,10 @@ impl Game<'_> {
                 let ready = p.added[i]
                     .parent
                     .as_ref()
-                    .is_none_or(|parent| inserted.contains(parent));
+                    .is_none_or(|parent| inserted.contains(parent))
+                    // Each packet copies the whole tree, so it has an end.
+                    && (inserted.len() < MOST_REMOTE_ADVANCEMENTS
+                        || inserted.contains(&p.added[i].id));
                 if ready {
                     inserted.insert(p.added[i].id.clone());
                     accepted[i] = true;

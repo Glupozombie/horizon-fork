@@ -76,7 +76,10 @@ impl Game<'_> {
     /// `PlayerSocialManager.addPlayer`: the name a new player-list entry carries joins
     /// `discoveredNamesToUUID`, and stays after the entry is removed.
     pub(super) fn social_add_player(&mut self, id: u128, name: &str) {
-        self.social.discovered.insert(name.to_owned(), id);
+        // Names a server made up and took away again stay here, so their number has an end.
+        if self.social.discovered.len() < 16_384 || self.social.discovered.contains_key(name) {
+            self.social.discovered.insert(name.to_owned(), id);
+        }
     }
     /// `ChatListener.guessChatUUID`: the plain text between the first `<` and the next `>`,
     /// looked up in `discoveredNamesToUUID`; 0 is `Util.NIL_UUID`.
