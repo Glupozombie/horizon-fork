@@ -66,17 +66,16 @@ pub trait PlacementContext {
         }
         self.block_state(position).map(Some)
     }
-    /// `section_block` of every cell from `position` up to `top`, added to `states`.
-    fn section_run(
+    /// `section_block` for the blocks of one column from `low` up, all inside
+    /// the build height, read faster than one by one. `false`, with `states`
+    /// unspecified, when the world can't, or when a `set_section_block` in the
+    /// column could change how another of its blocks reads.
+    fn section_column(
         &mut self,
-        [x, y, z]: [i32; 3],
-        top: i32,
-        states: &mut Vec<Option<crate::registry::BlockStateId>>,
-    ) -> Result<(), PlacementQueryError> {
-        for y in y..=top {
-            states.push(self.section_block([x, y, z])?);
-        }
-        Ok(())
+        _low: [i32; 3],
+        _states: &mut [crate::registry::BlockStateId],
+    ) -> Result<bool, PlacementQueryError> {
+        Ok(false)
     }
     /// Raw LevelChunkSection write: no heightmap, light, POI or neighbor effects.
     fn set_section_block(
@@ -86,18 +85,16 @@ pub trait PlacementContext {
     ) -> Result<(), PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
-    /// `set_section_block` of every cell from `position` up to `top`, where neither the blocks there nor
-    /// `state` are air.
+    /// `set_section_block` for `len` blocks from `low` up, which `section_column`
+    /// read as `old`.
     fn set_section_run(
         &mut self,
         [x, y, z]: [i32; 3],
-        top: i32,
+        len: i32,
+        _old: crate::registry::BlockStateId,
         state: crate::registry::BlockStateId,
     ) -> Result<(), PlacementQueryError> {
-        for y in y..=top {
-            self.set_section_block([x, y, z], state)?;
-        }
-        Ok(())
+        (y..y + len).try_for_each(|y| self.set_section_block([x, y, z], state))
     }
     /// ChunkAccess.setBlockState(pos, state, false) in generation (a
     /// ProtoChunk write with its heightmaps, no neighbour or block-entity

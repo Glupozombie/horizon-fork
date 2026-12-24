@@ -138,6 +138,13 @@ impl DensitySampler for UpscaleSampler {
             },
         })
     }
+    fn slab_inputs<'a>(
+        &'a self,
+        context: &'a SamplerContext,
+        cell: [i32; 3],
+    ) -> Option<Vec<&'a dyn DensitySampler>> {
+        self.linear.as_ref()?.slab_inputs(context, cell)
+    }
     fn sample_value(
         &self,
         context: &mut SamplerContext,

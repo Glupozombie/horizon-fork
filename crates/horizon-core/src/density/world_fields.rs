@@ -90,6 +90,14 @@ impl DensitySampler for ContextBoundSampler {
     fn shape(&self) -> Option<SamplerShape<'_>> {
         Some(SamplerShape::WorldField(self.field))
     }
+    fn slab_inputs<'a>(
+        &'a self,
+        context: &'a SamplerContext,
+        _: [i32; 3],
+    ) -> Option<Vec<&'a dyn DensitySampler>> {
+        let bound = context.fields.samplers[self.field as usize].as_ref();
+        Some(vec![&**bound.unwrap_or(&self.fallback)])
+    }
     fn sparse_batch_inputs<'a>(
         &'a self,
         context: &'a SamplerContext,
@@ -125,6 +133,12 @@ impl DensitySampler for ContextBoundSampler {
             None => self.fallback.sample_value(context, position),
         }
     }
+    fn uniform_value(&self, context: &SamplerContext, volume: DensityVolume) -> Option<f32> {
+        context.fields.samplers[self.field as usize]
+            .as_ref()
+            .unwrap_or(&self.fallback)
+            .uniform_value(context, volume)
+    }
     fn sample_volume(
         &self,
         context: &mut SamplerContext,
@@ -145,6 +159,16 @@ pub struct BlendDensitySampler {
 impl DensitySampler for BlendDensitySampler {
     fn shape(&self) -> Option<SamplerShape<'_>> {
         Some(SamplerShape::BlendDensity(&self.input))
+    }
+    fn slab_inputs<'a>(
+        &'a self,
+        context: &'a SamplerContext,
+        _: [i32; 3],
+    ) -> Option<Vec<&'a dyn DensitySampler>> {
+        let blender = context.fields.blender.as_ref();
+        blender
+            .is_none_or(|blender| blender.is_empty())
+            .then(|| vec![&*self.input])
     }
     fn sparse_batch_inputs<'a>(
         &'a self,
