@@ -1,4 +1,5 @@
 //! What a server names, the client keeps only so much of.
+use super::tests::{connect_menu_test, spawn_menu_test};
 use crate::game::{
     Game, advancements::MOST_REMOTE_ADVANCEMENTS, native_entity_refs::tests::with_game,
 };
@@ -76,5 +77,52 @@ fn a_server_cannot_make_advancements_without_end() {
         update(game, false, vec![root("a:new".into(), 0.0)], removed);
         assert_eq!(game.adv.tree.list.len(), most);
         assert!(game.adv.tree.by_id.contains_key("a:new"));
+    });
+}
+
+/// One `PlayerInfoUpdate` for the players numbered `ids`, each named `p<id>`.
+fn players(game: &mut Game<'_>, actions: u8, ids: std::ops::Range<u128>) {
+    let entries = ids.map(|uuid| play::PlayerInfo {
+        uuid,
+        name: Some(format!("p{uuid}")),
+        ..Default::default()
+    });
+    game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+        actions,
+        entries: entries.collect(),
+    }))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_server_cannot_make_players_without_end() {
+    with_game(|game| {
+        let _server = connect_menu_test(game);
+        spawn_menu_test(game);
+        let most = super::apply_packet::MOST_PLAYERS as u128;
+        // Chat sessions for players never listed leave the list its room.
+        players(game, 2, 100_000..100_001 + most);
+        players(game, 1, 1000..1001 + most);
+        let remote = game.remote.as_ref().unwrap();
+        assert_eq!(remote.chat_sessions.len() as u128, most);
+        assert_eq!(remote.tab_players.len() as u128, most);
+        assert!(!remote.tab_players.contains_key(&(1000 + most)));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_hidden_player_past_the_remembered_names_keeps_their_lines_hidden() {
+    with_game(|game| {
+        let _server = connect_menu_test(game);
+        spawn_menu_test(game);
+        for i in 0..16_384 {
+            game.social_add_player(i, &format!("gone{i}"));
+        }
+        players(game, 1, 50_000..50_001);
+        game.social.hidden.insert(50_000);
+        let line = horizon_client::text::Text::literal("<p50000> hello");
+        assert!(game.hides_matched_name(&line));
     });
 }

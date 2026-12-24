@@ -4,23 +4,12 @@ use super::*;
 use mod_api::DimensionTransitionCause;
 
 /// The players a server can make the client keep; a whole network's list is a few thousand.
-const MOST_PLAYERS: usize = 8192;
+pub(super) const MOST_PLAYERS: usize = 8192;
 /// The cooldown groups a server can make the client keep: it names them, and each tick reads them all.
 pub(super) const MOST_REMOTE_COOLDOWNS: usize = 4096;
 
-/// Leaves out the entries for new players past [`MOST_PLAYERS`], of which `held` are kept, and
-/// what no display name or skin needs.
-fn keep_known_players(
-    entries: &mut Vec<horizon_protocol::packets::play::PlayerInfo>,
-    known: impl Fn(u128) -> bool,
-    mut held: usize,
-) {
-    entries.retain(|e| {
-        known(e.uuid) || {
-            held += 1;
-            held <= MOST_PLAYERS
-        }
-    });
+/// Leaves out what no display name or skin needs.
+fn drop_long_properties(entries: &mut [horizon_protocol::packets::play::PlayerInfo]) {
     for e in entries {
         e.properties
             .retain(|p| p.value.len() + p.signature.as_ref().map_or(0, String::len) <= 32 << 10);
@@ -2240,15 +2229,7 @@ impl Game<'_> {
             }
             C::DeleteChat(p) => self.handle_delete_chat(&p.signature)?,
             C::PlayerInfoUpdate(mut p) => {
-                if let Some(r) = self.remote.as_ref() {
-                    keep_known_players(
-                        &mut p.entries,
-                        |uuid| {
-                            r.tab_players.contains_key(&uuid) || r.chat_sessions.contains_key(&uuid)
-                        },
-                        r.tab_players.len().max(r.chat_sessions.len()),
-                    );
-                }
+                drop_long_properties(&mut p.entries);
                 let mut added_players = Vec::new();
                 if let Some(r) = self.remote.as_mut() {
                     // handlePlayerInfoUpdate: new entries first, then every
@@ -2257,6 +2238,12 @@ impl Game<'_> {
                     // player's validator is made again when their chat is next read.
                     if p.actions & 2 != 0 {
                         for e in &p.entries {
+                            // Its own limit: sessions must not take the player list's room.
+                            if r.chat_sessions.len() >= MOST_PLAYERS
+                                && !r.chat_sessions.contains_key(&e.uuid)
+                            {
+                                continue;
+                            }
                             r.chat_sessions.insert(e.uuid, e.chat_session.clone());
                             r.chat_validators.remove(&e.uuid);
                         }
@@ -2265,6 +2252,9 @@ impl Game<'_> {
                         for e in &p.entries {
                             if let Some(name) = &e.name {
                                 if !r.tab_players.contains_key(&e.uuid) {
+                                    if r.tab_players.len() >= MOST_PLAYERS {
+                                        continue;
+                                    }
                                     added_players.push((e.uuid, name.clone()));
                                 }
                                 r.tab_players.entry(e.uuid).or_insert_with(|| {
@@ -2560,17 +2550,6 @@ fn border_adjusted_spawn(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn new_players_past_the_most_are_left_out() {
-        let entry = |uuid| horizon_protocol::packets::play::PlayerInfo {
-            uuid,
-            ..Default::default()
-        };
-        let mut entries = vec![entry(1), entry(2), entry(3)];
-        super::keep_known_players(&mut entries, |uuid| uuid == 3, super::MOST_PLAYERS - 1);
-        assert_eq!(entries.iter().map(|e| e.uuid).collect::<Vec<_>>(), [1, 3]);
-    }
-
     use super::border_adjusted_spawn;
     use horizon_client::worldborder::WorldBorder;
 

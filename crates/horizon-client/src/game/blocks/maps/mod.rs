@@ -1055,7 +1055,8 @@ impl Game<'_> {
         map_read(
             self.maps.data.get(id).as_deref(),
             || {
-                if self.maps.missing.contains(&id) {
+                // A server's ids name its maps, not the ones saved here.
+                if self.remote.is_some() || self.maps.missing.contains(&id) {
                     return None;
                 }
                 horizon_client::save::read_saved_dat(&self.map_path(&format!("{id}.dat")))
@@ -1066,7 +1067,10 @@ impl Game<'_> {
     }
     /// The map's data, loaded from `data/minecraft/maps/<id>.dat` on first use.
     pub(super) fn map(&mut self, id: i32) -> Option<std::sync::MutexGuard<'_, MapData>> {
-        if !self.maps.missing.contains(&id) && !self.maps.data.contains_key(id) {
+        if self.remote.is_none()
+            && !self.maps.missing.contains(&id)
+            && !self.maps.data.contains_key(id)
+        {
             let loaded = horizon_client::save::read_saved_dat(&self.map_path(&format!("{id}.dat")))
                 .and_then(|t| MapData::from_nbt(&t));
             match loaded {

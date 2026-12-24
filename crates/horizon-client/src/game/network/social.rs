@@ -92,10 +92,17 @@ impl Game<'_> {
         let Some(close) = after.find('>') else {
             return 0;
         };
+        let name = &after[..close];
+        let listed = || {
+            // A player still listed when `discovered` had no room for the name.
+            let players = &self.remote.as_ref()?.tab_players;
+            players.values().find(|p| p.name == name).map(|p| p.uuid)
+        };
         self.social
             .discovered
-            .get(&after[..close])
+            .get(name)
             .copied()
+            .or_else(listed)
             .unwrap_or(0)
     }
     /// `ChatListener.handleSystemMessage`'s first check: with Hide Matched Names on (its
