@@ -957,6 +957,15 @@ impl Section {
     pub fn from_blocks(values: &[u32; 4096]) -> PalettedContainer {
         PalettedContainer::from_values(block_strategy(), values)
     }
+    /// The block states of a section that stores them as vanilla does, by a palette of at most 256: None for
+    /// more, or for what isn't one.
+    pub fn from_packed(bits: u8, palette: Vec<u32>, words: &[u64]) -> Option<PalettedContainer> {
+        (bits <= 8)
+            .then(|| {
+                PalettedContainer::from_wire(block_strategy(), bits, palette, words.to_vec()).ok()
+            })
+            .flatten()
+    }
     #[inline(always)]
     pub fn light(&self, i: usize) -> u8 {
         self.light.get(i)
