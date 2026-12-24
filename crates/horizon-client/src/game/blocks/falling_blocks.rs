@@ -949,6 +949,28 @@ impl Game<'_> {
             .collect();
         hidden_cubes(&at, camera)
     }
+
+    /// As [`Self::hidden_falling_blocks`], for the landed blocks still drawn one by one.
+    pub(in crate::game) fn hidden_transient_blocks<'a>(
+        &self,
+        blocks: impl ExactSizeIterator<Item = (&'a [i32; 3], BlockStateId)>,
+        camera: glam::DVec3,
+    ) -> Vec<bool> {
+        if blocks.len() < 2 || self.pack_ids.is_some() || !self.native_shaders.picked.is_empty() {
+            return Vec::new();
+        }
+        let catalog = &self.pack.render.model_catalog;
+        let mut cubes = horizon_client::fast_hash::FxHashMap::default();
+        let at: Vec<_> = blocks
+            .map(|(pos, state)| {
+                let cube = *cubes
+                    .entry(state)
+                    .or_insert_with(|| catalog.opaque_cube(state));
+                cube.then(|| glam::IVec3::from_array(*pos).as_dvec3())
+            })
+            .collect();
+        hidden_cubes(&at, camera)
+    }
 }
 
 #[cfg(test)]

@@ -46,7 +46,13 @@ impl Game<'_> {
             })
         });
         let start = out.len();
-        for (pos, block) in &shown {
+        // A landed pile of falling blocks: most of it can't be seen either.
+        let hidden = self
+            .hidden_transient_blocks(shown.iter().map(|(pos, block)| (pos, block.state)), camera);
+        for (i, (pos, block)) in shown.iter().enumerate() {
+            if hidden.get(i) == Some(&true) {
+                continue;
+            }
             let at = glam::DVec3::new(f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2]));
             self.moving_block_vertices(
                 block.state,
