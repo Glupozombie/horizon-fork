@@ -586,7 +586,7 @@ class BranchBuilds(unittest.TestCase):
                 for name in arm + x64:
                     (folder / "dist" / name).touch()
                 if passed:
-                    (folder / "passed/horizon-launcher.exe").touch()
+                    (folder / "passed/smoke-passed").touch()
                 script("sign", "The Windows ARM64 launcher", folder)
                 kept = sorted(path.name for path in (folder / "dist").iterdir())
                 self.assertEqual(kept, sorted(x64 + arm * passed))

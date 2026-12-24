@@ -527,11 +527,14 @@ jobs:
           rm -rf "$HORIZON_LAUNCHER_HOME"
       # This leg may fail without holding the release (continue-on-error): sign leaves the ARM64 files out unless
       # it leaves this behind.
+      - name: Windows ARM64 passed
+        if: matrix.name == 'windows-arm64'
+        run: echo passed > smoke-passed
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.name == 'windows-arm64'
         with:
           name: smoke-passed-windows-arm64
-          path: launcher/smoke-bin/${{ matrix.binary }}
+          path: launcher/smoke-passed
           retention-days: 3
 
   sign:
@@ -565,7 +568,7 @@ jobs:
           merge-multiple: true
       - name: The Windows ARM64 launcher, only if it passed its smoke test
         run: |
-          [[ -f passed/horizon-launcher.exe ]] ||
+          [[ -f passed/smoke-passed ]] ||
             rm -f dist/horizon-launcher-windows-arm64.zip dist/horizon-launcher-setup-arm64.exe
       - id: upload-unsigned-windows
         name: Upload unsigned Windows binaries for SignPath
