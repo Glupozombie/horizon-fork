@@ -766,6 +766,37 @@ impl StateModels {
         bounds.get(*definition).copied().flatten()
     }
 
+    /// Whether every alternative `state` can draw is an opaque unit cube: nothing behind it
+    /// shows through, and nothing of it reaches out of its block.
+    pub fn opaque_cube(&self, state: BlockStateId) -> bool {
+        const SIDES: [(usize, f32); 6] =
+            [(0, 0.0), (0, 1.0), (1, 0.0), (1, 1.0), (2, 0.0), (2, 1.0)];
+        let Some((definition, _)) = self.state(state) else {
+            return false;
+        };
+        if self.render_bounds(state) != Some([[0.0; 3], [1.0; 3]]) {
+            return false;
+        }
+        let mut cube = true;
+        // `map` visits every choice, without consuming the render RNG.
+        self.choices[*definition].map(|&index| {
+            let faces = &self.baked[index as usize].1.faces;
+            cube &= SIDES.iter().all(|&(axis, side)| {
+                faces.iter().any(|face| {
+                    let p = face.quad.positions;
+                    let spans =
+                        |a: usize| p.iter().any(|p| p[a] == 0.0) && p.iter().any(|p| p[a] == 1.0);
+                    face.opaque
+                        && !face.translucent
+                        && p.iter().all(|p| p[axis] == side)
+                        && spans((axis + 1) % 3)
+                        && spans((axis + 2) % 3)
+                })
+            });
+        });
+        cube
+    }
+
     pub fn collect_seeded(
         &self,
         state: BlockStateId,

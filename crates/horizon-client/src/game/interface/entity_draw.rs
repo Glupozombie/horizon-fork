@@ -281,7 +281,14 @@ impl Game<'_> {
             .filter(|_| self.pack_ids.is_none() && self.native_shaders.picked.is_empty());
         let tables = &self.pack.context.tables;
         let falling_forward = self.camera_orientation() * -glam::Vec3::Z;
+        let hidden = self.hidden_falling_blocks(camera, alpha);
+        // The drawer is given every block of the list, in order.
+        let next = std::cell::Cell::new(0);
         move |f, out| {
+            let i = next.replace(next.get() + 1);
+            if hidden.get(i) == Some(&true) {
+                return;
+            }
             let p = f.model_origin(alpha, |state, x, z| tables.offset(state, x, z)) - camera;
             let o = p.as_vec3();
             // Only rear-origin models pay for the envelope/depth check. The

@@ -862,3 +862,116 @@ mod geometry_tests {
         });
     }
 }
+
+/// Cells of the hidden-block lookup: 1024 to a block, so that two blocks exactly a block apart
+/// get keys exactly 1024 apart.
+const LATTICE: f64 = 1024.0;
+/// Closer to the camera than this, a block's faces can be seen from inside a neighbour.
+const HIDDEN_NEAR: f64 = 3.0;
+
+/// Which of the blocks drawn at `at` (in draw order; None: not an opaque cube, or not drawn)
+/// can't be seen: a later one is drawn at exactly the same place, or one is drawn against each
+/// of its six faces and the camera is not at it.
+fn hidden_cubes(at: &[Option<glam::DVec3>], camera: glam::DVec3) -> Vec<bool> {
+    let key = |p: glam::DVec3| (p * LATTICE).round().as_i64vec3();
+    let mut cells = horizon_client::fast_hash::FxHashMap::default();
+    cells.reserve(at.len());
+    for (i, p) in at.iter().enumerate() {
+        if let Some(p) = p {
+            // Equal depth passes, so of blocks in one place the last drawn is the one seen.
+            cells.insert(key(*p), i);
+        }
+    }
+    let step = LATTICE as i64;
+    let sides = [
+        glam::I64Vec3::X,
+        glam::I64Vec3::Y,
+        glam::I64Vec3::Z,
+        glam::I64Vec3::NEG_X,
+        glam::I64Vec3::NEG_Y,
+        glam::I64Vec3::NEG_Z,
+    ];
+    at.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            p.is_some_and(|p| {
+                let k = key(p);
+                cells.get(&k) != Some(&i)
+                    || (p + 0.5 - camera).length_squared() > HIDDEN_NEAR * HIDDEN_NEAR
+                        && sides
+                            .iter()
+                            .all(|&side| cells.contains_key(&(k + side * step)))
+            })
+        })
+        .collect()
+}
+
+impl Game<'_> {
+    /// The falling blocks whose drawing changes nothing on screen, by their place in the list;
+    /// empty when everything has to be drawn.
+    pub(in crate::game) fn hidden_falling_blocks(
+        &self,
+        camera: glam::DVec3,
+        alpha: f64,
+    ) -> Vec<bool> {
+        // A shader pack or a mod draws other views or wants every block; an outline shows
+        // through walls.
+        if self.falling.len() < 2
+            || self.pack_ids.is_some()
+            || !self.native_shaders.picked.is_empty()
+            || super::native_thing_draw::pre_listened()
+            || super::native_thing_draw::post_listened()
+            || self.remote.as_ref().is_some_and(|r| !r.glowing.is_empty())
+        {
+            return Vec::new();
+        }
+        let tables = &self.pack.context.tables;
+        let catalog = &self.pack.render.model_catalog;
+        let mut cubes = horizon_client::fast_hash::FxHashMap::default();
+        let at: Vec<_> = self
+            .falling
+            .iter()
+            .map(|f| {
+                let cube = *cubes
+                    .entry(f.state)
+                    .or_insert_with(|| catalog.opaque_cube(f.state));
+                if !cube {
+                    return None;
+                }
+                let cell = self.world.block(
+                    f.position.x.floor() as i32,
+                    f.position.y.floor() as i32,
+                    f.position.z.floor() as i32,
+                );
+                super::falling_block_visible(f.state, cell)
+                    .then(|| f.model_origin(alpha, |state, x, z| tables.offset(state, x, z)))
+            })
+            .collect();
+        hidden_cubes(&at, camera)
+    }
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::hidden_cubes;
+    use glam::DVec3;
+
+    /// In a 3x3x3 pile only the middle block is out of sight, unless the camera is at it, and
+    /// of two blocks in one place only the later one shows.
+    #[test]
+    fn only_enclosed_and_covered_blocks_are_hidden() {
+        let mut at: Vec<_> = (0..27)
+            .map(|i| {
+                let p = DVec3::new(f64::from(i % 3), f64::from(i / 9), f64::from(i / 3 % 3));
+                Some(p + DVec3::new(0.0, 0.123_456_7, 0.0))
+            })
+            .collect();
+        at.push(at[0]);
+        let far = hidden_cubes(&at, DVec3::new(0.0, 0.0, -20.0));
+        let hidden: Vec<_> = (0..at.len()).filter(|&i| far[i]).collect();
+        assert_eq!(hidden, [0, 13]);
+        let near = hidden_cubes(&at, DVec3::new(1.5, 1.5, 1.5));
+        assert!(!near[13]);
+    }
+}
+
