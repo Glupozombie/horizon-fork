@@ -537,6 +537,11 @@ class BranchBuilds(unittest.TestCase):
         self.assertNotIn("Smoke test", names)
         self.assertNotIn("The version is the release's", names)
         self.assertEqual(hosted.pop("build macos")["env"]["ARM64_ON_INTEL"], "")
+        # Its smoke job asks for no Apple silicon runner either.
+        smoke = moved.pop("smoke macos")
+        self.assertEqual(smoke["runs_on"], "macos-15-intel")
+        self.assertNotIn("Smoke test", [step["name"] for step in smoke["steps"]])
+        self.assertEqual(hosted.pop("smoke macos")["runs_on"], "macos-15")
         self.assertEqual(moved, hosted)
         # Without hosted_macos, or off main, the input changes nothing.
         for event, ref, extra in (("workflow_dispatch", "refs/heads/main", {"hosted_macos": False}),

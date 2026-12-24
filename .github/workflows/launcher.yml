@@ -433,7 +433,9 @@ jobs:
             os: windows-11-vs2026-arm
             binary: horizon-launcher.exe
             pe_arch: arm64
-    runs-on: ${{ matrix.os }}
+    # macos_on_intel is for when no Apple silicon runner answers: the arm64 launcher goes untested then, as in build.
+    runs-on: >-
+      ${{ matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -454,6 +456,7 @@ jobs:
           name: smoke-${{ matrix.name }}
           path: launcher/smoke-bin
       - name: Smoke test
+        if: matrix.name != 'macos' || needs.decide.outputs.macos_on_intel != 'true'
         env:
           HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
           HORIZON_GITHUB_TOKEN: ${{ github.token }}
