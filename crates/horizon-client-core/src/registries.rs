@@ -217,6 +217,10 @@ const MOST_COMPLETIONS: usize = 16_384;
 const MOST_COMPLETION_BYTES: usize = 4 << 20;
 
 fn add_completions(set: &mut std::collections::BTreeSet<String>, entries: &[String]) {
+    // A full set takes nothing: no need to weigh it.
+    if set.len() >= MOST_COMPLETIONS || entries.is_empty() {
+        return;
+    }
     let mut bytes: usize = set.iter().map(String::len).sum();
     for entry in entries {
         if set.len() >= MOST_COMPLETIONS {
