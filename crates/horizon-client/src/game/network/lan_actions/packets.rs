@@ -830,6 +830,7 @@ impl Game<'_> {
                     return;
                 }
                 play.creative_drops += 20;
+                let stack = self.creative_restore(conn, gi, None, &p.item, stack);
                 self.provenance_player_action(conn, Cause::CreativeSlot, |game| {
                     game.as_guest(conn, |g| g.player_drop(stack));
                 });
@@ -864,6 +865,7 @@ impl Game<'_> {
                 }
                 let observation = self.provenance_player_before(conn, None);
                 let slot = p.slot as usize;
+                let item = item.map(|i| self.creative_restore(conn, gi, Some(slot), &p.item, i));
                 let Some(host) = self.lan.as_mut() else {
                     return;
                 };
@@ -875,6 +877,9 @@ impl Game<'_> {
                     g.menu_sent[slot] = item.clone();
                     old
                 });
+                if let Some(old) = old.clone() {
+                    self.creative_taken(conn, gi, slot, old);
+                }
                 // InventoryMenu's ArmorSlot and off-hand slot: setByPlayer.
                 let equipment = match slot {
                     5..=8 => Some(["head", "chest", "legs", "feet"][slot - 5]),

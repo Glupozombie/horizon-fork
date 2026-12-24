@@ -281,6 +281,7 @@ impl Game<'_> {
             let play = host.play.entry(conn).or_default();
             // ServerGamePacketListenerImpl.tick's dropSpamThrottler.
             play.creative_drops = play.creative_drops.saturating_sub(1);
+            play.creative_echo.tick();
             let digging = if entity_canceled { None } else { play.digging };
             let using = play.using.is_some();
             // Only a spear's use tick (`KineticWeapon.damageEntities`) reads the
