@@ -1187,6 +1187,13 @@ impl PalettedContainer {
         let (palette, ids) = palette_ids(values);
         Self::build(strategy, palette, &ids)
     }
+    /// As [`Self::from_values`], of values already numbered: `palette` holds each once, in the order they
+    /// come in.
+    pub fn from_ids(strategy: Strategy, palette: Vec<u32>, ids: &[u8]) -> Self {
+        assert_eq!(ids.len(), strategy.entries());
+        let ids: Vec<u32> = ids.iter().map(|&id| u32::from(id)).collect();
+        Self::build(strategy, palette, &ids)
+    }
     /// A container over a distinct-value `palette` and an id per entry.
     fn build(strategy: Strategy, palette: Vec<u32>, ids: &[u32]) -> Self {
         let config = strategy.config(ceil_log2(palette.len()));

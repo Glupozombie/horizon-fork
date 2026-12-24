@@ -64,17 +64,41 @@ impl<T: Clone + PartialEq> BlockBiomeSection<T> {
             };
             *slot = id as u8;
         }
+        Self::packed(palette, &indices)
+    }
+    /// A section of `palette`'s biomes, which are all different and in the order they come in.
+    fn packed(mut palette: Vec<T>, indices: &[u8; 4096]) -> Self {
         if palette.len() == 1 {
             return Self::Uniform(palette.swap_remove(0));
         }
         palette.shrink_to_fit();
         let indices = match palette.len() {
-            2 => pack_indices::<1>(&indices),
-            3..=4 => pack_indices::<2>(&indices),
-            5..=16 => pack_indices::<4>(&indices),
-            _ => Box::from(indices),
+            2 => pack_indices::<1>(indices),
+            3..=4 => pack_indices::<2>(indices),
+            5..=16 => pack_indices::<4>(indices),
+            _ => Box::from(&indices[..]),
         };
         Self::Paletted(palette, indices)
+    }
+    /// As [`Self::packed`], of biomes that can be equal, unused or in any order.
+    fn from_ids(biomes: &[T], ids: &mut [u8; 4096]) -> Self {
+        const NEW: u8 = u8::MAX;
+        let mut places = [NEW; 256];
+        let mut palette: Vec<T> = Vec::new();
+        for &id in ids.iter() {
+            if places[usize::from(id)] == NEW {
+                let biome = &biomes[usize::from(id)];
+                let known = palette.iter().position(|known| known == biome);
+                places[usize::from(id)] = known.unwrap_or(palette.len()) as u8;
+                if known.is_none() {
+                    palette.push(biome.clone());
+                }
+            }
+        }
+        for id in ids.iter_mut() {
+            *id = places[usize::from(*id)];
+        }
+        Self::packed(palette, ids)
     }
     fn get(&self, index: usize) -> &T {
         match self {
@@ -110,6 +134,16 @@ fn pack_indices<const BITS: usize>(indices: &[u8; 4096]) -> Box<[u8]> {
                 .fold(0, |byte, &index| byte << BITS | index)
         })
         .collect()
+}
+/// What [`pack_indices`] packed.
+fn unpack_indices<const BITS: usize>(packed: &[u8]) -> [u8; 4096] {
+    let mut indices = [0; 4096];
+    for (run, byte) in indices.chunks_exact_mut(8 / BITS).zip(packed) {
+        for (i, index) in run.iter_mut().enumerate() {
+            *index = byte >> (i * BITS) & (u8::MAX >> (8 - BITS));
+        }
+    }
+    indices
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum BiomeFillError<E> {
@@ -329,6 +363,20 @@ impl<T: Clone + PartialEq> BlockBiomeChunk<T> {
         let section = self.sections.get(index)?;
         Some((0..4096).map(move |i| section.get(i)))
     }
+    /// A section's different biomes in the order they come in, and which one each block has, in
+    /// [`Self::section`]'s order. None for a section of one biome or of more than 256.
+    pub fn section_ids(&self, index: usize) -> Option<(&[T], [u8; 4096])> {
+        let BlockBiomeSection::Paletted(palette, packed) = self.sections.get(index)? else {
+            return None;
+        };
+        let ids = match palette.len() {
+            2 => unpack_indices::<1>(packed),
+            3..=4 => unpack_indices::<2>(packed),
+            5..=16 => unpack_indices::<4>(packed),
+            _ => unpack_indices::<8>(packed),
+        };
+        Some((palette, ids))
+    }
     /// Returns the single biome of `index` when every block in that section shares it.
     pub fn uniform_section(&self, index: usize) -> Option<&T> {
         match self.sections.get(index)? {
@@ -385,9 +433,13 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
         }
     }
     let idx = |x: usize, y: usize, z: usize| -> usize { (x * 6 + z) * y_size + y };
-    let mut fiddles: Vec<Option<[f64; 3]>> = vec![None; total_cells];
+    // Made for the first section with more than one biome.
+    let mut fiddles: Vec<Option<[f64; 3]>> = Vec::new();
     let mut fiddle_at = |x: usize, y: usize, z: usize| -> [f64; 3] {
         let slot = idx(x, y, z);
+        if fiddles.is_empty() {
+            fiddles.resize(total_cells, None);
+        }
         if let Some(cached) = fiddles[slot] {
             return cached;
         }
@@ -422,43 +474,51 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
             continue;
         }
 
-        let mut sec: Box<[T; 4096]> = Box::new(std::array::from_fn(|_| first.clone()));
-        for (cy_cell, &(ly0, ly1)) in CELL_SPAN.iter().enumerate() {
-            let cy = qy_base + cy_cell;
-            for (cz_cell, &(lz0, lz1)) in CELL_SPAN.iter().enumerate() {
-                for (cx_cell, &(lx0, lx1)) in CELL_SPAN.iter().enumerate() {
-                    let corners: [&T; 8] = std::array::from_fn(|corner| {
-                        let ox = (corner >> 2) & 1;
-                        let oy = (corner >> 1) & 1;
-                        let oz = corner & 1;
-                        &noise[idx(cx_cell + ox, cy + oy, cz_cell + oz)]
+        // The section's 216 cells number their biomes.
+        let mut biomes: Vec<T> = Vec::new();
+        let mut cells = [[[0u8; 6]; 6]; 6];
+        for (qx, plane) in cells.iter_mut().enumerate() {
+            for (qz, column) in plane.iter_mut().enumerate() {
+                for (qy, cell) in column.iter_mut().enumerate() {
+                    let biome = &noise[idx(qx, qy_base + qy, qz)];
+                    let known = biomes.iter().position(|known| known == biome);
+                    *cell = known.unwrap_or(biomes.len()) as u8;
+                    if known.is_none() {
+                        biomes.push(biome.clone());
+                    }
+                }
+            }
+        }
+        let mut ids = [0u8; 4096];
+        for (cy, &(ly0, ly1)) in CELL_SPAN.iter().enumerate() {
+            for (cz, &(lz0, lz1)) in CELL_SPAN.iter().enumerate() {
+                for (cx, &(lx0, lx1)) in CELL_SPAN.iter().enumerate() {
+                    let corner_cells: [[usize; 3]; 8] = std::array::from_fn(|corner| {
+                        [
+                            cx + (corner >> 2 & 1),
+                            cy + (corner >> 1 & 1),
+                            cz + (corner & 1),
+                        ]
                     });
-                    if corners[1..].iter().all(|c| *c == corners[0]) {
-                        let value = corners[0];
+                    let corners = corner_cells.map(|[x, y, z]| cells[x][z][y]);
+                    if corners == [corners[0]; 8] {
                         for ly in ly0..ly1 {
                             for lz in lz0..lz1 {
                                 let row = (ly << 8) | (lz << 4);
-                                for lx in lx0..lx1 {
-                                    sec[row | lx] = value.clone();
-                                }
+                                ids[row + lx0..row + lx1].fill(corners[0]);
                             }
                         }
                         continue;
                     }
-                    let corner_fiddles: [[f64; 3]; 8] = std::array::from_fn(|corner| {
-                        let ox = (corner >> 2) & 1;
-                        let oy = (corner >> 1) & 1;
-                        let oz = corner & 1;
-                        fiddle_at(cx_cell + ox, cy + oy, cz_cell + oz)
-                    });
+                    let fiddles = corner_cells.map(|[x, y, z]| fiddle_at(x, qy_base + y, z));
                     // A block's offset in a cell is a quarter step on each axis, so
                     // each corner's squared term takes four values per axis.
-                    let squares = |axis: usize| -> [[f64; 8]; 4] {
-                        std::array::from_fn(|step| {
-                            let f = step as f64 / 4.0;
-                            std::array::from_fn(|corner| {
-                                let offset = ((corner >> (2 - axis)) & 1) as u8;
-                                let d = (f - f64::from(offset)) + corner_fiddles[corner][axis];
+                    let squares = |axis: usize| -> [[f64; 4]; 8] {
+                        std::array::from_fn(|corner| {
+                            let offset = ((corner >> (2 - axis)) & 1) as u8;
+                            std::array::from_fn(|step| {
+                                let f = step as f64 / 4.0;
+                                let d = (f - f64::from(offset)) + fiddles[corner][axis];
                                 d * d
                             })
                         })
@@ -467,28 +527,28 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
                     let step = |local: usize| (local + 2) & 3;
                     for ly in ly0..ly1 {
                         for lz in lz0..lz1 {
-                            let (y, z) = (&ys[step(ly)], &zs[step(lz)]);
-                            let zy: [f64; 8] = std::array::from_fn(|corner| z[corner] + y[corner]);
+                            // The nearest corner, the first of equals, of a row's four steps at once.
+                            let mut best = [f64::INFINITY; 4];
+                            let mut nearest = [0u64; 4];
+                            for corner in 0..8 {
+                                let zy = zs[corner][step(lz)] + ys[corner][step(ly)];
+                                for i in 0..4 {
+                                    let distance = zy + xs[corner][i];
+                                    let nearer = best[i] > distance;
+                                    best[i] = if nearer { distance } else { best[i] };
+                                    nearest[i] = if nearer { corner as u64 } else { nearest[i] };
+                                }
+                            }
                             let row = (ly << 8) | (lz << 4);
                             for lx in lx0..lx1 {
-                                let x = &xs[step(lx)];
-                                let mut selected = 0;
-                                let mut best = f64::INFINITY;
-                                for corner in 0..8 {
-                                    let distance = zy[corner] + x[corner];
-                                    if best > distance {
-                                        best = distance;
-                                        selected = corner;
-                                    }
-                                }
-                                sec[row | lx] = corners[selected].clone();
+                                ids[row | lx] = corners[nearest[step(lx)] as usize];
                             }
                         }
                     }
                 }
             }
         }
-        sections.push(BlockBiomeSection::from_dense(sec));
+        sections.push(BlockBiomeSection::from_ids(&biomes, &mut ids));
     }
 
     Ok(BlockBiomeChunk {
@@ -818,6 +878,19 @@ mod tests {
         baked.set([33, 20, 150], 9);
         for si in 0..2 {
             let values: Vec<u32> = baked.section(si).unwrap().copied().collect();
+            let (palette, ids) = baked.section_ids(si).unwrap();
+            assert!(
+                ids.iter()
+                    .map(|&id| palette[usize::from(id)])
+                    .eq(values.iter().copied())
+            );
+            let mut seen = Vec::new();
+            values.iter().for_each(|v| {
+                if !seen.contains(v) {
+                    seen.push(*v)
+                }
+            });
+            assert_eq!(palette, seen);
             for (i, value) in values.iter().enumerate() {
                 let (x, z, y) = (
                     pos.x * 16 + (i & 15) as i32,

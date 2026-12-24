@@ -763,6 +763,19 @@ impl VanillaTerrain {
                         PalettedContainer::new(BLOCK_BIOME_STRATEGY, mapped);
                     continue;
                 }
+                if let Some((palette, ids)) = chunk.baked_biomes().section_ids(baked_si) {
+                    let client = |id: &horizon_world::worldgen::biome::BiomeId| {
+                        self.biome_map.get(id.0 as usize).copied()
+                    };
+                    let palette: Vec<u32> = (palette.iter())
+                        .map(|id| u32::from(client(id).unwrap_or(0)))
+                        .collect();
+                    if (1..palette.len()).all(|i| !palette[..i].contains(&palette[i])) {
+                        Arc::make_mut(&mut out.sections[si as usize]).biomes =
+                            PalettedContainer::from_ids(BLOCK_BIOME_STRATEGY, palette, &ids);
+                        continue;
+                    }
+                }
                 if let Some(baked_section) = chunk.baked_biomes().section(baked_si) {
                     let mut values = [0u32; 4096];
                     for (value, id) in values.iter_mut().zip(baked_section) {
