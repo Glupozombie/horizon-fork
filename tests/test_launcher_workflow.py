@@ -563,6 +563,37 @@ class BranchBuilds(unittest.TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.assertIn("smoke", workflow["jobs"]["sign"]["needs"])
 
+    def test_a_windows_arm64_launcher_that_fails_its_smoke_test_is_left_out(self):
+        _, jobs = run("push", "refs/heads/main")
+        jobs = {job["job"]: job for job in jobs}
+
+        def script(job, step, folder):
+            body = next(s["run"] for s in jobs[job]["steps"] if s["name"].startswith(step))
+            subprocess.run([BASH, "-e", "-c", body], cwd=folder, check=True, capture_output=True)
+
+        arm = ["horizon-launcher-setup-arm64.exe", "horizon-launcher-windows-arm64.zip"]
+        x64 = ["horizon-launcher-windows-x86_64.zip"]
+        for passed in (True, False):
+            with self.subTest(passed=passed), tempfile.TemporaryDirectory() as temporary:
+                folder = Path(temporary)
+                (folder / "dist").mkdir()
+                (folder / "passed").mkdir()
+                for name in arm + x64:
+                    (folder / "dist" / name).touch()
+                if passed:
+                    (folder / "passed/horizon-launcher.exe").touch()
+                script("sign", "The Windows ARM64 launcher", folder)
+                kept = sorted(path.name for path in (folder / "dist").iterdir())
+                self.assertEqual(kept, sorted(x64 + arm * passed))
+                # The later jobs download the build's files again, and go by what sign listed.
+                (folder / "dist/SHA256SUMS").write_text("".join(f"00  {name}\n" for name in kept))
+                for job, step in (("release", "The Windows ARM64 launcher"), ("publish", "Without the ARM64")):
+                    for name in arm:
+                        (folder / "dist" / name).touch()
+                    script(job, step, folder)
+                    left = sorted(path.name for path in (folder / "dist").iterdir())
+                    self.assertEqual(left, sorted(["SHA256SUMS", *kept]), job)
+
     def test_macos_on_intel_releases_the_dispatched_commit(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         decide = next(step for step in workflow["jobs"]["decide"]["steps"] if step.get("id") == "decide")
