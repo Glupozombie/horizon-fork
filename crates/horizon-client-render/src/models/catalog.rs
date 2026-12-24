@@ -216,22 +216,24 @@ fn plain_cube(faces: &[BakedFace]) -> bool {
         })
 }
 
-/// Whether `face` alone covers the side of the unit cube at `side` on `axis`, every texel of it
-/// opaque. A model's `render_type` picks a pass without reading the texels, so such a face is
-/// taken to have holes.
+/// Whether `face` alone covers the side of the unit cube at `side` on `axis`: that whole square,
+/// wound to face outwards, every texel opaque. A model's `render_type` picks a pass without
+/// reading the texels, so such a face is taken to have holes.
 fn covers_side(face: &BakedFace, axis: usize, side: f32) -> bool {
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let p = face.quad.positions;
     matches!(face.quad.render_type, None | Some(RenderType::Unsupported))
         && face.opaque
         && !face.translucent
-        && [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
-            .iter()
-            .all(|&[a, b]| {
-                face.quad
-                    .positions
-                    .iter()
-                    .any(|p| p[axis] == side && p[u] == a && p[v] == b)
-            })
+        && p.iter()
+            .all(|p| p[axis] == side && (p[u] == 0.0 || p[u] == 1.0) && (p[v] == 0.0 || p[v] == 1.0))
+        // Every edge runs along one side of the square and all four turn the same way, so the
+        // corners are the square's four in order: no triangle, fold or bowtie.
+        && (0..4).all(|i| {
+            let (a, b, c) = (p[i], p[(i + 1) % 4], p[(i + 2) % 4]);
+            let turn = (b[u] - a[u]) * (c[v] - b[v]) - (b[v] - a[v]) * (c[u] - b[u]);
+            (a[u] == b[u]) != (a[v] == b[v]) && turn == if side == 1.0 { 1.0 } else { -1.0 }
+        })
 }
 
 /// Empty by default: no state has a model (a dedicated server, which draws
@@ -1677,6 +1679,13 @@ mod plain_cube_tests {
         let mut partial = cube();
         partial[0].quad.positions[0] = partial[0].quad.positions[0].map(|c| c.max(0.5));
         assert!(!plain_cube(&partial));
+        // An OBJ triangle repeats its last corner; a fold or an inward face covers nothing whole.
+        for corners in [[0, 1, 2, 2], [0, 2, 1, 3], [3, 2, 1, 0]] {
+            let mut odd = cube();
+            let p = odd[0].quad.positions;
+            odd[0].quad.positions = corners.map(|i| p[i]);
+            assert!(!plain_cube(&odd), "{corners:?}");
+        }
         assert!(!plain_cube(&cube()[..5]));
     }
 }
