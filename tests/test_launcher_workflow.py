@@ -501,7 +501,6 @@ class BranchBuilds(unittest.TestCase):
                     self.assertNotIn("The launcher and its tests, compiled in their turn", steps)
                     self.assertFalse(any("keychain.sh" in step["run"] for step in mac["steps"]))
                     self.assertFalse(any(saves_cache(step) for step in mac["steps"]))
-                    self.assertEqual(steps["Smoke test"], normal_steps["Smoke test"])
                     self.assertEqual(steps["Package"], {
                         **normal_steps["Package"], "env": {"MACOS_SIGN_IDENTITY": ""},
                     })
@@ -534,7 +533,7 @@ class BranchBuilds(unittest.TestCase):
         self.assertEqual(arm["secrets"], BRANCH_SECRETS)
         self.assertEqual((arm["environment"], arm["writes"]), ("", set()))
         names = {step["name"] for step in arm["steps"]}
-        # An Intel Mac can't run the arm64 launcher: no version check, no smoke test.
+        # An Intel Mac can't run the arm64 launcher: no version check.
         self.assertNotIn("Smoke test", names)
         self.assertNotIn("The version is the release's", names)
         self.assertEqual(hosted.pop("build macos")["env"]["ARM64_ON_INTEL"], "")
@@ -547,7 +546,22 @@ class BranchBuilds(unittest.TestCase):
                 self.assertEqual(outputs["macos_on_intel"], "false")
                 mac = next(job for job in jobs if job["job"] == "build macos")
                 self.assertNotEqual(mac["runs_on"], "macos-15-intel")
-                self.assertIn("Smoke test", {step["name"] for step in mac["steps"]})
+
+    def test_the_downloaded_game_never_runs_where_a_release_is_built(self):
+        # `install latest` and the game it brings are downloaded code: a job of its own, on a hosted
+        # machine with no signing secret, never one that packages or signs.
+        for event, inputs in self.MAIN_RELEASES:
+            _, jobs = run(event, "refs/heads/main", inputs)
+            installs = [job for job in jobs if any("install latest" in step["run"] for step in job["steps"])]
+            self.assertIn("smoke macos", [job["job"] for job in installs])
+            for job in installs:
+                where = job["job"]
+                self.assertTrue(where.startswith("smoke "), where)
+                self.assertTrue(job["hosted"], where)
+                self.assertEqual((job["secrets"] - {"token"}, job["writes"]), (set(), set()), where)
+                self.assertNotIn("Package", [step["name"] for step in job["steps"]], where)
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.assertIn("smoke", workflow["jobs"]["sign"]["needs"])
 
     def test_macos_on_intel_releases_the_dispatched_commit(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
