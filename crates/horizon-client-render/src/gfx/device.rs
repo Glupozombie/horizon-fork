@@ -1048,7 +1048,7 @@ pub fn gpu_diag_json() -> String {
 mod tests {
     use super::{
         AdapterChoice, AdapterFailure, gives_way, gpu_diag_json, pick_adapter,
-        skip_vulkan_for_old_nvidia,
+        skip_vulkan_for_old_nvidia, skip_vulkan_on_pascal,
     };
 
     /// #25592: keep the same window through adapter discovery, replace it
