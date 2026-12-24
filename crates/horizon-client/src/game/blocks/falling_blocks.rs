@@ -72,19 +72,6 @@ impl AirScene<'_> {
         // that box.
         let block = horizon_client::falling_block::bounds(from);
         let swept = f.bounds().union_bounds(block).expand_towards(wanted);
-        let (min, max) = (swept.min_position(), swept.max_position());
-        // The cells of the whole move, which its effects, fall damage and concrete's water clip
-        // read; the collision test below also reads the shapes that reach in from outside them.
-        let cell = |v: f64| v.floor() as i32;
-        for x in cell(min.x - 1.0e-7)..=cell(max.x + 1.0e-7) {
-            for z in cell(min.z - 1.0e-7)..=cell(max.z + 1.0e-7) {
-                for y in cell(min.y - 1.0e-7)..=cell(max.y + 1.0e-7) {
-                    if !self.facts.is_air(self.world.block(x, y, z)) {
-                        return None;
-                    }
-                }
-            }
-        }
         let mut blocks = collisions::SceneCollisions {
             world: self.world,
             binding: self.collision,
@@ -100,6 +87,19 @@ impl AirScene<'_> {
             || !blocks.cells_without_collision(swept)
         {
             return None;
+        }
+        let (min, max) = (swept.min_position(), swept.max_position());
+        // The cells of the whole move, which its effects, fall damage and concrete's water clip
+        // read. After the collision test, which refuses a box of too many cells to walk.
+        let cell = |v: f64| v.floor() as i32;
+        for x in cell(min.x - 1.0e-7)..=cell(max.x + 1.0e-7) {
+            for z in cell(min.z - 1.0e-7)..=cell(max.z + 1.0e-7) {
+                for y in cell(min.y - 1.0e-7)..=cell(max.y + 1.0e-7) {
+                    if !self.facts.is_air(self.world.block(x, y, z)) {
+                        return None;
+                    }
+                }
+            }
         }
         let mut support = f.support;
         horizon_client::entities::check_body_support(
