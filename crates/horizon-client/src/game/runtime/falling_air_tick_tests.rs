@@ -68,3 +68,49 @@ fn loaded_air_is_discarded_on_first_actual_game_tick() {
         );
     });
 }
+
+/// The client's tick of its falling blocks leaves each as `fall_step` alone would, for blocks
+/// that fall freely, land, and rest.
+#[test]
+#[ignore = "daily"]
+fn client_falling_blocks_tick_as_the_per_block_step_does() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        game.block_ticks
+            .add_empty_chunk(ChunkPos::new(0, 0))
+            .unwrap();
+        game.load_ticking_neighbourhood(0, 0);
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("fill 0 199 0 15 199 15 stone"));
+        for (x, y) in [(2.5, 200.0), (4.5, 201.3), (6.5, 204.0), (8.5, 230.0), (8.5, 231.0)] {
+            assert!(game.run_command(&format!(
+                "summon falling_block {x} {y} 4.5 {{BlockState:\"minecraft:sand\",Time:1}}"
+            )));
+        }
+        let mut expected: Vec<_> = game.falling.iter().map(|f| (**f).clone()).collect();
+        assert_eq!(expected.len(), 5);
+        for _ in 0..40 {
+            for f in &mut expected {
+                if let FallStep::Landed(_) = game.fall_step(f, false, &[]).unwrap() {
+                    let drag = f64::from(0.98_f32);
+                    f.velocity = Vec3::new(f.velocity.x * drag, 0.0, f.velocity.z * drag);
+                }
+            }
+            game.tick_remote_projectiles(|_, at| at);
+            for (got, want) in game.falling.iter().zip(&expected) {
+                assert_eq!(got.position, want.position);
+                assert_eq!(got.previous, want.previous);
+                assert_eq!(got.velocity, want.velocity);
+                assert_eq!(got.age, want.age);
+                assert_eq!(got.on_ground, want.on_ground);
+                assert_eq!(got.fall_distance, want.fall_distance);
+                assert_eq!(got.support, want.support);
+            }
+        }
+        assert!(expected[0].on_ground, "the lowest block has landed");
+    });
+}
