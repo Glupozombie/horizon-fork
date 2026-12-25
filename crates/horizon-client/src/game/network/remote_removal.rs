@@ -78,9 +78,9 @@ impl Game<'_> {
                 r.glowing.remove(&id);
                 if !sweep {
                     r.entities.remove(&id);
+                    r.forget_interpolation(id);
                 }
                 r.passenger_vehicles.remove(&(id as u32));
-                r.forget_interpolation(id);
                 r.cart_lerps.remove(&id);
                 r.head_lerps.remove(&id);
                 r.pending_items.remove(&id);
@@ -104,6 +104,7 @@ impl Game<'_> {
             r.passenger_vehicles.retain(|_, seat| keep(seat.vehicle));
             if sweep {
                 r.entities.retain(|&id, _| keep(id as u32));
+                r.retain_interpolation(|id| keep(id as u32));
             }
             if r.camera.is_some_and(|id| removed.contains(&(id as u32))) {
                 r.camera = None;
