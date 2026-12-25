@@ -27,13 +27,15 @@ class PackageFilesTest(unittest.TestCase):
             (self.root / path).write_text("")
 
     def files(self, workspace, outside=()):
-        """package_files() of a workspace with the packages `workspace`, {folder: (edition, path dependencies)};
+        """package_files() of a workspace with the packages `workspace`,
+        {folder: (edition, path dependencies, *target root files)};
         `outside` are packages it doesn't have as members."""
         def packages(folders):
             return json.dumps({"packages": [
                 {"manifest_path": str(self.root / folder / "Cargo.toml"), "edition": edition,
-                 "dependencies": [{"name": "serde"}, *({"path": str(self.root / path)} for path in paths)]}
-                for folder, (edition, paths) in folders.items()]})
+                 "dependencies": [{"name": "serde"}, *({"path": str(self.root / path)} for path in paths)],
+                 "targets": [{"src_path": str(self.root / path), "edition": edition} for path in targets]}
+                for folder, (edition, paths, *targets) in folders.items()]})
 
         real = subprocess.check_output
 
@@ -61,6 +63,11 @@ class PackageFilesTest(unittest.TestCase):
                                     {"crates/game/fixture": ("2021", ["shared"]), "shared": ("2024", ["crates/game"])}),
                          {"crates/game/src/lib.rs": "2024", "crates/game/fixture/src/lib.rs": "2021",
                           "shared/src/lib.rs": "2024"})
+
+    def test_a_target_whose_root_file_is_outside_its_package(self):
+        self.write("crates/game/Cargo.toml", "crates/game/src/lib.rs", "shared/tool.rs", "shared/other.rs")
+        self.assertEqual(self.files({"crates/game": ("2021", [], "crates/game/src/lib.rs", "shared/tool.rs")}),
+                         {"crates/game/src/lib.rs": "2021", "shared/tool.rs": "2021"})
 
     def test_not_packages_outside_the_workspace_ignored_or_deleted_files(self):
         self.write("crates/game/Cargo.toml", "crates/game/src/lib.rs", "crates/game/src/gone.rs",

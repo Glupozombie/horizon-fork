@@ -40,10 +40,10 @@ def command_units(command: list[str]) -> int:
     return len(subprocess.list2cmdline(command).encode("utf-16-le", errors="surrogatepass")) // 2 + 1
 
 
-def packages(root: Path) -> dict[Path, str]:
+def packages(root: Path) -> tuple[dict[Path, str], dict[Path, str]]:
     """The folder and edition of each workspace package and of the local packages they depend on, as
-    `cargo fmt --all` finds them."""
-    found = {}
+    `cargo fmt --all` finds them, and of each target's root file, which can lie outside its package."""
+    found, targets = {}, {}
     todo = [root.resolve() / "Cargo.toml"]
     while todo:
         manifest = todo.pop()
@@ -54,14 +54,15 @@ def packages(root: Path) -> dict[Path, str]:
             cwd=root, encoding="utf-8"))
         for package in metadata["packages"]:
             found[Path(package["manifest_path"]).parent.resolve()] = package["edition"]
+            targets.update({Path(target["src_path"]).resolve(): target["edition"] for target in package["targets"]})
             todo += [Path(dependency["path"]).resolve() / "Cargo.toml" for dependency in package["dependencies"]
                      if dependency.get("path")]
-    return found
+    return found, targets
 
 
 def package_files(root: Path) -> dict[str, str]:
     """Each of those packages' Rust files that Git tracks or would add, and its edition."""
-    editions = packages(root)
+    editions, targets = packages(root)
     listed = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                                       "*.rs", "Cargo.toml", "*/Cargo.toml"], cwd=root)
     paths = [root.resolve() / os.fsdecode(path) for path in set(listed.split(b"\0")) if path]
@@ -70,7 +71,8 @@ def package_files(root: Path) -> dict[str, str]:
     for path in paths:
         if path.suffix == ".rs" and path.is_file():
             # The nearest manifest's package: one nested in a package's folder is not part of it.
-            edition = editions.get(next((folder for folder in path.parents if folder in folders), None))
+            edition = targets.get(path) or editions.get(
+                next((folder for folder in path.parents if folder in folders), None))
             if edition:
                 files[path.relative_to(root.resolve()).as_posix()] = edition
     return files
