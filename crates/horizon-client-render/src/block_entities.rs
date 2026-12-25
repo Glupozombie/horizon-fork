@@ -1673,7 +1673,7 @@ impl BlockEntities {
         self.map.trim();
         horizon_core::room::map(&mut self.generations);
         horizon_core::room::map(&mut self.by_chunk);
-        horizon_core::room::map(&mut self.live);
+        // Not `live`: `take_back`'s fallback registers tickers in its iteration order.
         let need = self.asleep.len();
         horizon_core::room::set(&mut self.asleep, need);
         let need = self.ticker_orders.len();
