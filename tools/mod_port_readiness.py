@@ -417,6 +417,60 @@ def check_all(symbols, hook_index: dict[str, list[Hook]],
     return [check(symbol, hook_index, host_index) for symbol in sorted(symbols)]
 
 
+def suggest_for_gap(symbol: str, hook_index: dict[str, list[Hook]],
+                    limit: int = 5) -> list[Hook]:
+    """Return up to `limit` catalog hooks whose names share a token with a gap.
+
+    A gap is not necessarily a dead end: the hook a mod wanted may live under a
+    different counterpart name, or a close hook may cover the same moment. A
+    token is a maximal run of letters/digits split on non-alphanumerics, so
+    `LivingEntity.doHurt` and a hook named `living_damage_pre` share the token
+    `living`. Hooks are ranked by how many shared tokens they have (and by a
+    Rust-name substring match), most relevant first.
+    """
+    # A token is a maximal run of letters/digits split on non-alphanumerics
+    # and camelCase boundaries, so `LivingEntity` yields `living`+`entity`
+    # and matches the `living` hooks.
+    def _tokens(text: str) -> set[str]:
+        parts = re.findall(r"[A-Za-z0-9]+", text)
+        split: set[str] = set()
+        for part in parts:
+            split.update(
+                t.lower() for t in re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", part).split()
+                if t
+            )
+        return split
+
+    wanted = _tokens(symbol)
+    if not wanted:
+        return []
+
+    scored: list[tuple[int, Hook]] = []
+    seen: set[str] = set()
+    for name, hooks in hook_index.items():
+        for hook in hooks:
+            # Tokens from the hook's counterparts and its Rust name.
+            candidates = list(hook.counterparts) + [hook.name]
+            tokens: set[str] = set()
+            for candidate in candidates:
+                tokens |= _tokens(candidate)
+            shared = wanted & tokens
+            score = len(shared)
+            # A Rust-name substring match is a strong signal.
+            if re.sub(r"[^a-z0-9]", "", hook.name) and \
+               re.sub(r"[^a-z0-9]", "", hook.name) in re.sub(r"[^a-z0-9]", "", symbol.lower()):
+                score += 1
+            if score:
+                key = hook.name
+                if key in seen:
+                    continue
+                seen.add(key)
+                scored.append((score, hook))
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1].name))
+    return [hook for _score, hook in scored[:limit]]
+
+
 # --- rendering ---------------------------------------------------------------
 
 
@@ -428,7 +482,8 @@ def _method_ref(method: HostMethod) -> str:
     return f"{method.name} [{method.access}] {method.file}:{method.line} ({method.area})"
 
 
-def render(verdicts: list[Verdict], cover: bool) -> str:
+def render(verdicts: list[Verdict], cover: bool,
+            hook_index: dict[str, list[Hook]]) -> str:
     available = [v for v in verdicts if v.status == "available"]
     partial = [v for v in verdicts if v.status == "class-partial"]
     gaps = [v for v in verdicts if v.status == "gap"]
@@ -464,6 +519,11 @@ def render(verdicts: list[Verdict], cover: bool) -> str:
         lines.append("Gaps (a hook need with no counterpart in the API):")
         for v in gaps:
             lines.append(f"  [gap]  {v.symbol}")
+            suggestions = suggest_for_gap(v.symbol, hook_index)
+            if cover and suggestions:
+                lines.append("         did you mean:")
+                for hook in suggestions:
+                    lines.append(f"           {_hook_ref(hook)}")
         lines.append("")
 
     if nota:
@@ -560,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
               "methods": [m.__dict__ for m in v.methods]} for v in verdicts],
             indent=2))
     else:
-        print(render(verdicts, args.cover), end="")
+        print(render(verdicts, args.cover, hook_index), end="")
 
     # Non-zero only when there are gaps, so a porter can gate on it.
     return 1 if any(v.status == "gap" for v in verdicts) else 0

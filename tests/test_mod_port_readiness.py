@@ -16,6 +16,7 @@ from tools.mod_port_readiness import (
     parse_host_methods,
     scan_jar,
     scan_symbols,
+    suggest_for_gap,
 )
 
 import zipfile
@@ -266,6 +267,33 @@ class ScanJar(unittest.TestCase):
         available = {v.symbol for v in verdicts if v.status == "available"}
         self.assertIn("AnimalTameEvent", available)
         self.assertIn("LivingDropsEvent", available)
+
+
+class SuggestForGap(unittest.TestCase):
+    def test_camel_case_tokens_match_snake_hooks(self):
+        hi = index_hooks(catalog_hooks())
+        # "LivingEntity.doHurt" splits to living + entity + dohurt, matching
+        # living_* hooks; none are a substring hit on "hurt".
+        suggestions = suggest_for_gap("LivingEntity.doHurt", hi)
+        self.assertTrue(suggestions)
+        self.assertTrue(any(h.name.startswith("living_") for h in suggestions))
+
+    def test_event_class_suggests_its_hook(self):
+        hi = index_hooks(catalog_hooks())
+        suggestions = suggest_for_gap("EntityTickEvent", hi)
+        names = [h.name for h in suggestions]
+        self.assertIn("entity_tick_post", names)
+        self.assertIn("entity_tick_pre", names)
+
+    def test_player_tick_suggests_player_hooks(self):
+        hi = index_hooks(catalog_hooks())
+        names = [h.name for h in suggest_for_gap("PlayerTick", hi)]
+        self.assertIn("player_tick_post", names)
+        self.assertIn("player_tick_pre", names)
+
+    def test_empty_symbol_returns_nothing(self):
+        hi = index_hooks(catalog_hooks())
+        self.assertEqual(suggest_for_gap("!!", hi), [])
 
 
 class RealCatalog(unittest.TestCase):
