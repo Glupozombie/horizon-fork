@@ -20,9 +20,9 @@ pub fn vec<T>(list: &mut Vec<T>, need: usize) {
     }
 }
 
-pub fn deque<T>(queue: &mut VecDeque<T>) {
-    if spare(queue.capacity(), queue.len(), size_of::<T>()) {
-        queue.shrink_to(queue.len() * 2);
+pub fn deque<T>(queue: &mut VecDeque<T>, need: usize) {
+    if spare(queue.capacity(), need, size_of::<T>()) {
+        queue.shrink_to(need * 2);
     }
 }
 
@@ -32,9 +32,9 @@ pub fn map<K: Eq + Hash, V, S: BuildHasher>(table: &mut HashMap<K, V, S>) {
     }
 }
 
-pub fn set<K: Eq + Hash, S: BuildHasher>(table: &mut HashSet<K, S>) {
-    if spare(table.capacity(), table.len(), size_of::<K>()) {
-        table.shrink_to(table.len() * 2);
+pub fn set<K: Eq + Hash, S: BuildHasher>(table: &mut HashSet<K, S>, need: usize) {
+    if spare(table.capacity(), need, size_of::<K>()) {
+        table.shrink_to(need * 2);
     }
 }
 
