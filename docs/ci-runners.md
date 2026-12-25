@@ -349,10 +349,10 @@ A push the spacing job ended is green but has no verdict, so it never counts.
   - harnesses the `hosted` entry of `tools/parity_hosts.json` excludes (none now: `datafix` makes its shard's sample
     worlds there with the older servers, which `tools/datafix_worlds.py` downloads and checks);
   - `named_only` and `local_only` ones, and known-failing registry ones except in a full run.
-- **A full run (main's pushes), 2026-11-23.** 659 harnesses (17 of them known failing; 42 left out), in 14 shards
-  of about 50, then about 20-30 min a shard (a 50-harness shard took 29 min on 2026-11-22): about 280-420 minutes
-  of 16-vCPU runner time and 30-35 min of wall time per run. With the spacing, about 8 a day: about 2,200-3,400
-  16-vCPU minutes a day, plus a minute or two of 2-vCPU time for each push that is skipped.
+- **A full run (main's pushes), 2026-12-25.** 735 harnesses in 5 shards of 147: 38-47 min a shard, about 20 of it
+  building the same probes on each. 209 minutes of 16-vCPU runner time and 47 min of wall time (run 51713309243); in
+  15 shards of 49 it was 442 and 38 (run 51655857273). With the spacing, about 8 a day, plus a minute or two of
+  2-vCPU time for each push that is skipped.
 - **Cache entries by the week.** A key is never overwritten, and the runners' cache can be pruned only from its
   dashboard or with an account token no workflow holds. So the build and oracle keys name the UTC week instead of
   the commit: main's first full run of a week saves the build (about 15 GB) and one oracle entry per shard (about
