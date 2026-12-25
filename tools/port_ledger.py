@@ -1262,7 +1262,7 @@ def file_digest(path):
 def parser_digest():
     """What a parsed result depends on besides its input: this script, the class reader and the Python version."""
     here = Path(__file__).resolve()
-    return [file_digest(here), file_digest(here.with_name("class_index.py")), sys.version]
+    return [*(file_digest(here.with_name(name)) for name in (here.name, "class_index.py", "modified_utf8.py")), sys.version]
 
 
 def parsed_dir():
@@ -1270,10 +1270,11 @@ def parsed_dir():
     return Path(os.environ.get("PORT_LEDGER_PARSED") or OUT / "parsed")
 
 
-def parsed(kind, inputs, parse):
-    """`parse(missing)`'s results for `inputs` ((key, item) pairs), in order, the unchanged ones from the last build.
+def parsed(kind, items, key, parse):
+    """`parse(missing)`'s results for `items`, in order, the unchanged ones from the last build.
 
-    A key holds everything an item's result depends on. The store keeps this build's inputs only."""
+    `key(item)` holds everything an item's result depends on. The store keeps this build's items only."""
+    inputs = [(key(item), item) for item in items]
     store = parsed_dir() / f"{kind}.pickle"
     version, known = parser_digest(), {}
     try:
@@ -1281,19 +1282,33 @@ def parsed(kind, inputs, parse):
             stored, entries = pickle.load(f)
         if stored == version:
             known = entries
-    except (OSError, EOFError, ValueError, TypeError, AttributeError, ImportError, IndexError, pickle.UnpicklingError):
-        pass  # no store, or one cut short: parse everything
+    except Exception:
+        pass  # no store, or a damaged one (which can raise nearly anything): parse everything
     missing = [(k, item) for k, item in inputs if k not in known]
     if missing:
         known.update(zip([k for k, _ in missing], parse([item for _, item in missing])))
     results = {k: known[k] for k, _ in inputs}
     if missing or len(results) != len(known):
+        # A file saved since its key was taken may have been parsed with its new content: not kept under the old key.
+        changed = {k for k, item in missing if key(item) != k}
         # Written before `build` links the results, which changes them in place.
+        write_store(store, (version, {k: v for k, v in results.items() if k not in changed}))
+    return list(results.values())
+
+
+def write_store(store, content):
+    """Replaces the store, or leaves it: a build doesn't need it (Windows refuses while another build reads it)."""
+    written = None
+    try:
         store.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=store.parent, delete=False) as f:
-            pickle.dump((version, results), f, pickle.HIGHEST_PROTOCOL)
-        os.replace(f.name, store)
-    return list(results.values())
+            written = f.name
+            pickle.dump(content, f, pickle.HIGHEST_PROTOCOL)
+        os.replace(written, store)
+    except OSError as error:
+        print(f"Could not keep the parsed files for the next build: {error}", file=sys.stderr)
+        if written:
+            Path(written).unlink(missing_ok=True)
 
 
 def build(sources, jars, jobs):
@@ -1321,8 +1336,8 @@ def link(sources, jars, jobs):
                 return list(pool.map(parse, items, chunksize=chunksize))
         return run
 
-    java = [((*item, file_digest(item[0])), item) for item in java_files(sources)]
-    src_classes = [c for chunk in parsed("java", java, each(parse_java, 64)) for c in chunk]
+    java = parsed("java", java_files(sources), lambda item: (*item, file_digest(item[0])), each(parse_java, 64))
+    src_classes = [c for chunk in java for c in chunk]
 
     def read_jars(_):
         classes, seen = [], set()
@@ -1332,9 +1347,9 @@ def link(sources, jars, jobs):
             classes += [c for c in each(parse_class_bytes, 64)(entries) if c]
         return [classes]
 
-    bc_classes = parsed("jar", [(tuple(map(file_digest, jars)), jars)] if jars else [], read_jars)
+    bc_classes = parsed("jar", [jars] if jars else [], lambda jars: tuple(map(file_digest, jars)), read_jars)
     bc_classes = bc_classes[0] if bc_classes else []
-    rust = parsed("rust", [((path, file_digest(rust_path(path))), path) for path in rust_files()], each(parse_rust, 8))
+    rust = parsed("rust", rust_files(), lambda path: (path, file_digest(rust_path(path))), each(parse_rust, 8))
     if bc_classes:
         # The jar decides what exists and what calls what; the sources add files and lines.
         src_by_path = {c["path"]: c for c in src_classes}

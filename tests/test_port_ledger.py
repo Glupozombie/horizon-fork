@@ -22,6 +22,14 @@ from tools import port_ledger
 SCRIPT = Path(port_ledger.__file__).resolve()
 
 
+def setUpModule():
+    """The builds here keep what they parse in their own output folder, whatever the caller's environment says."""
+    environment = mock.patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("PORT_LEDGER_PARSED", None)
+
+
 def class_bytes(name: str, parent: str, fields: tuple[str, ...] = (), methods: tuple[str, ...] = ()) -> bytes:
     """A small class file with declared int fields and abstract methods."""
     pool = Pool()
@@ -127,13 +135,14 @@ class PortLedgerParsedStoreTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def build(self, out="output"):
+    def build(self, out="output", before_parse=lambda path: None):
         """The ledger, and the Rust files this build parsed."""
         read = []
         parse = port_ledger.parse_rust
 
         def parse_rust(path):
             read.append(path)
+            before_parse(path)
             return parse(path)
 
         out = self.root / out
@@ -165,11 +174,37 @@ class PortLedgerParsedStoreTests(unittest.TestCase):
         self.assertEqual({fn["file"] for fn in moved["fns"]}, set(self.files))
         self.assertEqual(moved, self.build("fresh")[0])
 
+    def test_a_file_saved_during_the_build_is_not_kept_under_its_old_content(self):
+        before = (self.root / self.files[1]).read_text()
+
+        def save(path):
+            if path == self.files[1]:
+                self.write(path, "/// Thing.other\nfn other() {}\n")
+
+        self.build(before_parse=save)
+        self.write(self.files[1], before)
+        again, read = self.build()
+        self.assertEqual(read, [self.files[1]])
+        self.assertEqual(again, self.build("fresh")[0])
+
+    def test_a_store_that_cannot_be_replaced_does_not_stop_the_build(self):
+        with mock.patch.object(port_ledger.os, "replace", side_effect=PermissionError("in use")), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            built, _ = self.build()
+        self.assertIn("in use", errors.getvalue())
+        self.assertEqual(list((self.root / "output/parsed").iterdir()), [])
+        self.assertEqual(built, self.build("fresh")[0])
+
     def test_a_damaged_store_or_another_parser_starts_over(self):
         first, _ = self.build()
         store = self.root / "output/parsed/rust.pickle"
-        store.write_bytes(store.read_bytes()[:40])
-        self.assertEqual(self.build(), (first, self.files))
+        intact = store.read_bytes()
+        too_long = bytearray(intact)
+        too_long[10] |= 0x80  # a frame length no file can have: OverflowError
+        for damaged in (intact[:40], bytes(too_long), b"", b"not a pickle"):
+            with self.subTest(damaged=damaged[:12]):
+                store.write_bytes(damaged)
+                self.assertEqual(self.build(), (first, self.files))
         with mock.patch.object(port_ledger, "parser_digest", return_value=["another"]):
             self.assertEqual(self.build(), (first, self.files))
 

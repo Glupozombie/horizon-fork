@@ -39,7 +39,7 @@ Java). The jar's bytecode gives the exact call targets, constants and ids; the s
 the cases the bytecode can't name. Nothing from either is written outside `.local/`.
 
 `build` keeps what it read out of each file in `.local/port-ledger/parsed/`, by content, and reads only changed
-files again. Changing `port_ledger.py`, `class_index.py` or the Python version starts over, and deleting the folder
+files again. Changing `port_ledger.py`, its class reader or the Python version starts over, and deleting the folder
 is always safe.
 
 `report` writes `report.md` and `report.html`, a single offline page with a search over every method (by class,
