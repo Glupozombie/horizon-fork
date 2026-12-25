@@ -3716,7 +3716,6 @@ impl Game<'_> {
     /// native mod's, made as a write of the level creates it
     /// (`GameLevel::new_block_entity`). Only a declared mod type builds the
     /// level.
-    #[cfg(test)]
     pub(super) fn new_block_entity(&mut self, name: &str) -> Option<BlockEntity> {
         if horizon_client::block_entity_types::type_for(name).is_none() {
             return block_entity_for_block(
@@ -3762,7 +3761,16 @@ impl Game<'_> {
         &mut self,
         state: BlockStateId,
     ) -> Option<BlockEntity> {
-        self.with_level(|_, level, _| level.new_block_entity_for_state(state))
+        self.ensure_stateful_entity_table();
+        if self.world.block_entities.stateful_entity(state.0) {
+            return self.with_level(|_, level, _| level.new_block_entity_for_state(state));
+        }
+        // Only a mod's block entity needs the level. Its view lists every player,
+        // cart, arrow and open menu, and this runs for every block a packet writes.
+        let info = self.pack.assets.registry.state(state)?;
+        let mut entity = self.new_block_entity(&info.name)?;
+        entity.apply_state_mode(info.properties.get("mode").map(String::as_str));
+        Some(entity)
     }
     /// The tables of the mod blocks' block entities of one kind, by block state: `table` of each
     /// mod block, made once, shared by its states. A table with a `facing` property (given the
