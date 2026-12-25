@@ -15,6 +15,7 @@ Runners then run `parity.py <names>`. This file is never imported by parity.py o
 no harness.
 """
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -164,6 +165,21 @@ def balanced_group(members, shards_count, cap, estimate):
     return [[name for name in members if name in set(shard)] for shard in shards]
 
 
+def dealt_by_name(members, shards_count):
+    """members dealt over shards_count shards, evenly by count. Each name has its own order of preferred shards and
+    takes the first with room, so a new harness moves two or three others: a hosted shard finds the week's oracle
+    results under its number, and dealing in turn moved two thirds of them (2026-12-25). A sharded harness's entries
+    go first and start one shard further each, so they spread. Each shard's names come back in selection order."""
+    room = math.ceil(len(members) / shards_count)
+    shards = [[] for _ in range(shards_count)]
+    for name in sorted(members, key=lambda name: "#" not in name):
+        base, _, entry = name.partition("#")
+        order = sorted(range(shards_count), key=lambda index: hashlib.sha256(f"{base} {index}".encode()).digest())
+        first = int(entry or 0) % shards_count
+        next(shards[index] for index in order[first:] + order[:first] if len(shards[index]) < room).append(name)
+    return [[name for name in members if name in set(shard)] for shard in shards]
+
+
 def shards_needed(names, groups):
     return sum(math.ceil(sum(groups[name] == group for name in names) / SHARD_SIZES[group]) for group in GROUPS)
 
@@ -172,8 +188,8 @@ def plan(names, groups, count, seconds=None):
     """count shards of names: [(group, [names])], each group's shards together, in GROUPS order.
 
     Every group with harnesses gets a shard of its own while there are enough; the rest go one at a time to the group
-    whose shards are fullest for their size. A group's harnesses are dealt in turn, so the entries of a sharded
-    harness (world_spawn#1...) spread over its shards; with timings (seconds by harness, None untimed) a timed
+    whose shards are fullest for their size. A group's harnesses are dealt by name (dealt_by_name), the entries of a
+    sharded harness (world_spawn#1...) spread over its shards; with timings (seconds by harness, None untimed) a timed
     group's shards are balanced by estimated seconds instead (untimed at the group's mean), the count-based
     dealing above kept exactly for groups with nothing timed. With fewer shards than groups, whole groups share shards,
     the largest first into the emptiest."""
@@ -202,7 +218,7 @@ def plan(names, groups, count, seconds=None):
         known = {name: value for name, value in timed.items() if value is not None}
         if not known:
             # Nothing timed in this group: today's count-based dealing, exactly.
-            planned += [(group, group_members[index::counts[group]]) for index in range(counts[group])]
+            planned += [(group, shard) for shard in dealt_by_name(group_members, counts[group])]
             continue
         # Untimed harnesses are estimated at this group's mean, so a shard's load is still balanced.
         mean = sum(known.values()) / len(known)
