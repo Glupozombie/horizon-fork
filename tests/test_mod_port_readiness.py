@@ -14,8 +14,11 @@ from tools.mod_port_readiness import (
     part_coverage,
     parse_hooks,
     parse_host_methods,
+    scan_jar,
     scan_symbols,
 )
+
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -217,6 +220,52 @@ class ScanSymbols(unittest.TestCase):
         self.assertIn("AnimalTameEvent", symbols)
         self.assertIn("ItemStack", symbols)
         self.assertIn("LivingEntity", symbols)
+
+
+class ScanJar(unittest.TestCase):
+    def _jar(self, path, classes):
+        """Write a jar of fake .class files whose constant pools hold the
+        given symbol lists (each as length-prefixed UTF-8 entries, like a real
+        class file's constant pool)."""
+        with zipfile.ZipFile(path, "w") as jar:
+            for name, syms in classes.items():
+                data = b"\xca\xfe\xba\xbe"
+                for symbol in syms:
+                    raw = symbol.encode()
+                    data += len(raw).to_bytes(2, "big") + raw
+                jar.writestr(name, data)
+
+    def test_collects_class_and_event_references(self):
+        with TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "mod.jar"
+            self._jar(jar, {
+                "com/example/MyMod.class": [
+                    "net/neoforged/bus/api/SubscribeEvent",
+                    "net/neoforged/neoforge/event/level/AnimalTameEvent",
+                    "net/minecraft/world/item/ItemStack",
+                ],
+            })
+            symbols = scan_jar(jar)
+        self.assertIn("AnimalTameEvent", symbols)
+        self.assertIn("ItemStack", symbols)
+        self.assertIn("SubscribeEvent", symbols)
+
+    def test_jar_scan_feeds_the_checker(self):
+        with TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "mod.jar"
+            self._jar(jar, {
+                "com/example/MyMod.class": [
+                    "net/neoforged/neoforge/event/level/AnimalTameEvent",
+                    "net/neoforged/neoforge/event/entity/LivingDropsEvent",
+                ],
+            })
+            symbols = scan_jar(jar)
+        hi = index_hooks(catalog_hooks())
+        hhi = index_host(catalog_host())
+        verdicts = check_all(symbols, hi, hhi)
+        available = {v.symbol for v in verdicts if v.status == "available"}
+        self.assertIn("AnimalTameEvent", available)
+        self.assertIn("LivingDropsEvent", available)
 
 
 class RealCatalog(unittest.TestCase):

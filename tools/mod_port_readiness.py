@@ -31,14 +31,16 @@ Usage:
     python tools/mod_port_readiness.py --list                       # full catalog
     python tools/mod_port_readiness.py --symbols needs.txt          # check a list
     python tools/mod_port_readiness.py --mod /path/to/mod/src       # scan a mod
+    python tools/mod_port_readiness.py --jar mod.jar                # scan a jar
     python tools/mod_port_readiness.py --symbols needs.txt --cover  # also show
                                                                    # the hook/method to use
 
 `--symbols` takes one symbol per line: a hook/event counterpart name, a host
 method name, or `Class.method`. `--mod` scans a directory of mod source for
-hook/event symbol references (Java/Kotlin/Rust) and checks every distinct
-reference it finds; host method names are snake_case, so check those with
-`--symbols` rather than the source scan.
+hook/event symbol references (Java/Kotlin/Rust); `--jar` scans a mod's
+compiled `.jar` for the class and event references its constant pool holds.
+Host method names are snake_case, so check those with `--symbols` rather than
+the source or jar scan.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ import argparse
 import json
 import re
 import sys
+import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -314,6 +317,42 @@ def scan_symbols(root: Path) -> set[str]:
     return symbols
 
 
+# A class reference in a jar's constant pool: a fully-qualified name with `/`
+# separators (Java's internal form), e.g. `net/neoforged/.../AnimalTameEvent`.
+_JAR_SYMBOL_RE = re.compile(rb"[A-Za-z][A-Za-z0-9_/]{2,}")
+
+
+def scan_jar(path: Path) -> set[str]:
+    """Collect distinct class/event references from a mod `.jar`.
+
+    A jar is a zip of `.class` files. Java stores every class and method a
+    class references as strings in its constant pool, so scanning the bytes of
+    each `.class` for printable runs recovers the fully-qualified names the mod
+    reaches. Each is reduced to its short class name (the last `/`-separated
+    segment), which is what the hook catalog matches on.
+
+    This captures class and event references (the hook counterparts a Java mod
+    listens to). A `Class.method` extension hook is not recovered here: the
+    constant pool stores the class and the method name separately, so check
+    those precisely with `--symbols`.
+    """
+    symbols: set[str] = set()
+    with zipfile.ZipFile(path) as jar:
+        for name in jar.namelist():
+            if not name.endswith(".class"):
+                continue
+            data = jar.read(name)
+            for raw in _JAR_SYMBOL_RE.findall(data):
+                text = raw.decode("ascii", "ignore")
+                short = text.rsplit("/", 1)[-1]
+                if len(short) < 3 or short in _SKIP:
+                    continue
+                # Keep only what looks like an API symbol: a class or event.
+                if short[0].isupper() or short.endswith("Event"):
+                    symbols.add(short)
+    return symbols
+
+
 # --- matching ----------------------------------------------------------------
 
 
@@ -476,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="check a file of symbol names (one per line)")
     group.add_argument("--mod", metavar="DIR",
                        help="scan a mod source tree for hook/event symbol references")
+    group.add_argument("--jar", metavar="FILE",
+                       help="scan a mod .jar for class/event references")
     parser.add_argument("--cover", action="store_true",
                         help="list the Horizon hook or host method to use")
     parser.add_argument("--json", action="store_true",
@@ -507,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
         ]
     elif args.mod:
         symbols = scan_symbols(Path(args.mod))
+    elif args.jar:
+        symbols = scan_jar(Path(args.jar))
 
     verdicts = check_all(symbols, hook_index, host_index)
 
