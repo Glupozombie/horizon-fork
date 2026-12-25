@@ -70,6 +70,14 @@ class PlanTests(unittest.TestCase):
             self.assertEqual({self.groups[name] for name in harnesses}, {group})
         self.assertEqual(sorted(name for _, harnesses in shards for name in harnesses), sorted(self.names))
 
+    def test_harnesses_without_records_share_few_runners(self):
+        # A hosted run has no dependency lists, so all of them are `other`, and each shard builds the same probes.
+        names = [f"h{index:03}" for index in range(151)]
+        groups = {name: parity_plan.probe_group([]) for name in names}
+        shards = parity_plan.plan(names, groups, parity_plan.shards_needed(names, groups))
+        self.assertEqual(len(shards), 2)
+        self.assertEqual(sorted(name for _, harnesses in shards for name in harnesses), names)
+
     def test_a_sharded_harnesss_entries_spread_over_its_groups_shards(self):
         shards = parity_plan.plan(self.names, self.groups, 6)
         holding = [index for index, (_, harnesses) in enumerate(shards) for name in harnesses if name.startswith("spawn")]

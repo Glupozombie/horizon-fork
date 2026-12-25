@@ -532,12 +532,12 @@ class HostedParityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "output"
             env = {**os.environ, "DIGEST": "0123456789abcdef", "BUILD": "parity-build-v2-other-r-l-",
-                   "ORACLE": "j-r-f-other-", "PREPARE": "fedcba9876543210", "SHARD": "2",
+                   "ORACLE": "j-r-f-other-", "PREPARE": "fedcba9876543210", "SHARD": "2", "OF": "5",
                    "GITHUB_OUTPUT": str(output)}
             subprocess.run([BASH, "-c", self.step("Keys of the sealed entries")["run"]], env=env, check=True)
             keys = dict(line.split("=", 1) for line in output.read_text().splitlines())
         # The week, not the commit: one entry per week, never one per commit (a key is never overwritten).
-        self.assertRegex(keys["oracle"], "^" + re.escape(keys["oracle_prefix"]) + r"\d{4}-w\d{2}-2$")
+        self.assertRegex(keys["oracle"], "^" + re.escape(keys["oracle_prefix"]) + r"\d{4}-w\d{2}-2of5$")
         self.assertRegex(keys["build"], "^" + re.escape(keys["build_prefix"]) + r"\d{4}-w\d{2}$")
         self.assertEqual(keys["build"].rsplit("-", 1)[1], keys["oracle"].rsplit("-", 2)[1])
         self.assertNotIn("github.sha", repr(self.step("Keys of the sealed entries")))
