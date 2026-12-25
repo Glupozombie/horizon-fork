@@ -430,7 +430,9 @@ mod tests {
             loaded.gui.unwrap(),
             options,
             settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(root)),
+            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                root,
+            )),
             None,
         )
         .unwrap();
@@ -443,18 +445,35 @@ mod tests {
             .builtin
             .get("minecraft:entity_type")
             .unwrap();
-        let kind = types.id("minecraft:falling_block").unwrap();
+        // A falling block moves at once, an orb eases and a mob walks its path,
+        // so both interpolation maps hold entries the removals must drop.
+        let kinds = ["falling_block", "experience_orb", "zombie"]
+            .map(|name| types.id(&format!("minecraft:{name}")).unwrap());
         for id in (0..300).chain(1000..1300) {
             game.handle_packet(C::AddEntity(play::AddEntity {
                 id,
                 uuid: id as u128,
-                kind,
+                kind: kinds[(id % 1000 % 3) as usize],
                 position: [0.0, 64.0, 0.0],
                 velocity: [0.0; 3],
                 pitch: 0,
                 yaw: 0,
                 head_yaw: 0,
                 data: 0,
+            }))
+            .unwrap();
+            let to = [1.0, 64.0, 0.0];
+            game.handle_packet(C::EntityPositionSync(play::EntityPositionSync {
+                id,
+                path: if id % 1000 % 3 == 2 {
+                    play::PositionPath::Stepped(vec![(to, 3)], false)
+                } else {
+                    play::PositionPath::Linear(to)
+                },
+                yaw: 0.0,
+                pitch: 0.0,
+                head_yaw: 0.0,
+                on_ground: true,
             }))
             .unwrap();
         }
@@ -479,9 +498,14 @@ mod tests {
         };
         let kept: Vec<i32> = (0..300).step_by(10).collect();
         for from in [0, 1000] {
+            let of = |kind: i32| -> Vec<i32> {
+                kept.iter().copied().filter(|id| id % 3 == kind).collect()
+            };
             assert_eq!(left(r.entities.keys().copied().collect(), from), kept);
             let falling = game.falling.iter().map(|e| e.id as i32).collect();
-            assert_eq!(left(falling, from), kept);
+            assert_eq!(left(falling, from), of(0));
+            assert_eq!(left(r.lerps.keys().copied().collect(), from), of(1));
+            assert_eq!(left(r.stepped.keys().copied().collect(), from), of(2));
         }
 
         for state in 0..game.pack.assets.registry.len() as u32 {
