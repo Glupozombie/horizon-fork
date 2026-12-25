@@ -80,15 +80,17 @@ def package_files(root: Path) -> dict[str, str]:
 
 def commands(root: Path, files: dict[str, str], *, fix: bool = False) -> list[list[str]]:
     """The rustfmt commands that cover `files` (path -> edition): at most BATCH files and COMMAND_BUDGET units each."""
-    discovered = {path.relative_to(root).as_posix(): EDITION for pattern in DISCOVERED for path in root.glob(pattern)}
+    discovered = {path.as_posix(): EDITION for pattern in DISCOVERED
+                  for path in (found.relative_to(root) for found in root.glob(pattern))
+                  if "target" not in path.parts}  # what building a fixture workspace leaves there
     files = discovered | files
     batches = []
     for edition in sorted(set(files.values())):
         start = [*RUSTFMT, "--edition", edition, *([] if fix else ["--check"])]
         batches.append([*start])
         for path in sorted(path for path in files if files[path] == edition):
-            if (len(batches[-1]) - len(start) >= BATCH
-                    or command_units([*batches[-1], path]) > COMMAND_BUDGET):
+            held = len(batches[-1]) - len(start)
+            if held >= BATCH or held and command_units([*batches[-1], path]) > COMMAND_BUDGET:
                 batches.append([*start])
             batches[-1].append(path)
     return batches

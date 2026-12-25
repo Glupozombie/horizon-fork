@@ -87,7 +87,8 @@ class CommandsTest(unittest.TestCase):
             fixtures = ["crates/horizon-mod-api-gen/dispatch-tests/src/fixtures/a.rs",
                         "crates/horizon-mod-api-gen/dispatch-tests/src/fixtures/b/c.rs",
                         "crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/d.rs"]
-            for path in fixtures:
+            built = "crates/horizon-mod-wasm/tests/fixture/target/debug/build/generated.rs"
+            for path in [*fixtures, built]:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text("")
             self.assertEqual(format_scan.commands(root, {"crates/a.rs": "2024"}), [CHECK + ["crates/a.rs"] + fixtures])
@@ -104,6 +105,11 @@ class CommandsTest(unittest.TestCase):
                 for batch in batches:
                     self.assertLessEqual(len(batch) - len(CHECK), format_scan.BATCH)
                     self.assertLess(format_scan.command_units(batch), 32_767)
+
+    def test_a_path_over_the_budget_gets_a_command_of_its_own(self):
+        files = ["a" * format_scan.COMMAND_BUDGET + ".rs", "b.rs"]
+        self.assertEqual(format_scan.commands(Path("/nowhere"), dict.fromkeys(files, "2024")),
+                         [CHECK + [file] for file in files])
 
 
 class MainTest(unittest.TestCase):
