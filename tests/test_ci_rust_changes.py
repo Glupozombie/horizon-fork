@@ -9,8 +9,8 @@ import unittest
 
 from tests.symlinks import symlink_or_skip
 from tools.ci.rust_changes import (
-    EMBEDDED, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions_replaceable, needs_android,
-    needs_extension_pair, needs_launcher, needs_mod_api, needs_rust, needs_rust_alone, needs_server_build, needs_tooling,
+    EMBEDDED, PLATFORM_CODE, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions, needs_android,
+    needs_extension_pair, needs_launcher, needs_macos_lint, needs_mod_api, needs_rust, needs_rust_alone, needs_server_build, needs_tooling,
     needs_windows_wasm_cache, selections,
 )
 
@@ -349,6 +349,25 @@ class ModApiSelectionTests(unittest.TestCase):
         self.assertFalse(needs_mod_api(["docs/a.md"], declarations=None))
         self.assertIsNone(declared_internals("HEAD", "no-such-revision-19576"))
 
+    def test_macos_lint_runs_for_platform_code_and_what_every_crate_is_built_with(self):
+        for path in ("Cargo.lock", ".cargo/config.toml", "third_party/wgpu-hal/src/lib.rs", "crates/horizon-core/Cargo.toml",
+                     "crates/horizon-game/build.rs", ".github/workflows/ci.yml", UNKNOWN_CHANGE):
+            self.assertTrue(needs_macos_lint([path], lambda files: False), path)
+        self.assertTrue(needs_macos_lint(["docs/a.md", "crates/horizon-core/src/nbt.rs"], lambda files: True))
+        self.assertFalse(needs_macos_lint(["crates/horizon-core/src/nbt.rs"], lambda files: False))
+        self.assertFalse(needs_macos_lint(["docs/a.md", "tools/parity.py"], lambda files: True))
+
+    def test_platform_code_is_told_from_words_that_look_like_it(self):
+        def names_platform(line):
+            return subprocess.run(["grep", "-qE", "-e", PLATFORM_CODE], input=line, text=True).returncode == 0
+
+        for line in ('#[cfg(not(any(target_os = "linux", target_os = "android")))]', "#[cfg(unix)]", "if cfg!(windows) {",
+                     "#[cfg(not(windows))]", '#[cfg_attr(unix, path = "a.rs")]', 'target_vendor = "apple"',
+                     "mod macos;"):
+            self.assertTrue(names_platform(line), line)
+        for line in ("Items::GOLDEN_APPLE", "let windows = slice.windows(2);", "#[cfg(test)]", "unix_time()"):
+            self.assertFalse(names_platform(line), line)
+
     def test_replaceable_is_looked_for_before_and_after_and_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             def git(*args):
@@ -369,9 +388,9 @@ class ModApiSelectionTests(unittest.TestCase):
             try:
                 os.chdir(directory)
                 # The attribute was removed: only the base has the word.
-                self.assertTrue(mentions_replaceable(base, "HEAD", ["a.rs"]))
-                self.assertFalse(mentions_replaceable(base, "HEAD", ["b.rs"]))
-                self.assertTrue(mentions_replaceable("no-such-revision", "HEAD", ["b.rs"]))
+                self.assertTrue(mentions("replaceable", base, "HEAD", ["a.rs"]))
+                self.assertFalse(mentions("replaceable", base, "HEAD", ["b.rs"]))
+                self.assertTrue(mentions("replaceable", "no-such-revision", "HEAD", ["b.rs"]))
             finally:
                 os.chdir(previous)
 

@@ -59,7 +59,8 @@ maintainers' vanilla data.
   `horizon-perf-share` and `horizon-server` on Blacksmith's `blacksmith-8vcpu-windows-2025` and
   `blacksmith-6vcpu-macos-15`, with all targets and warnings denied.
   These two jobs run beside Linux `verify-lint`, skip documentation-only pull requests and run no tests or
-  release builds. Their result feeds the required `verify` aggregate: a failure or cancellation blocks it, while a
+  release builds. A pull request gets the macOS one only when it changes a Rust file that names a platform or what every
+  crate is built with (`needs_macos_lint` in `tools/ci/rust_changes.py`). Their result feeds the required `verify` aggregate: a failure or cancellation blocks it, while a
   skipped job passes. Main and manual runs also lint; main saves the per-OS Rust caches that pull requests read, which
   Blacksmith's runners keep in Blacksmith's cache. The runners are disposable, so untrusted builds stay away from the
   Mac mini's game files and signing setup; their tokens are read-only.

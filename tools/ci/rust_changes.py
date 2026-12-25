@@ -142,7 +142,7 @@ def needs_tooling(changes):
 # What the mod API check (tools/check_mod_api_unchanged.py, verify's `mod API` part) reads: the game module and
 # the generator's crates, the check itself and the surface report beside it, and what decides the set of crates it walks
 # (manifests and the lockfile; the unknown-change stand-in is Cargo.lock). The generator also reads every `#[replaceable]` function in a lower crate, so a
-# changed Rust file under crates/ that mentions the attribute, before or after, counts too (mentions_replaceable).
+# changed Rust file under crates/ that mentions the attribute, before or after, counts too (mentions).
 # horizon-game-discovery finds the native hook files the generator reads (hook_targets.rs).
 MOD_API_PREFIXES = ("crates/horizon-client/src/game/", "crates/horizon-mod-", "crates/horizon-game-discovery/")
 # The network NBT's tag ids and limits are in the core hash every wasm mod is checked by; the other core inputs live in
@@ -166,17 +166,36 @@ SHARED_SOURCES = {"horizon_client_lib": "horizon_client"}
 PATHS_PER_GREP = 200
 
 
-def mentions_replaceable(base, head, paths):
-    """Whether any of the Rust files `paths` has the word `replaceable` in `base` or in `head`. Fail closed: a git
-    error counts as a mention."""
+def mentions(pattern, base, head, paths):
+    """Whether any of the files `paths` matches the extended regular expression `pattern` in `base` or in `head`.
+    Fail closed: a git error counts as a match."""
     for start in range(0, len(paths), PATHS_PER_GREP):
         chunk = paths[start:start + PATHS_PER_GREP]
         for revision in (base, head):
-            found = subprocess.run(["git", "grep", "-q", "-e", "replaceable", revision, "--", *chunk],
+            found = subprocess.run(["git", "grep", "-qE", "-e", pattern, revision, "--", *chunk],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             if found.returncode != 1:
                 return True
     return False
+
+
+# The macOS leg of ci.yml's native-clippy. Linux lint compiles the same crates without macOS's own code, so a pull
+# request needs the leg when it changes a Rust file that names a platform, before or after, or what every crate is
+# built with. Over 2026-12-18 to 12-24 the leg ran 4,311 times and reported nothing that Linux lint or the Windows
+# leg, which every Rust change still runs, had not. Code that only macOS code calls can change without naming a
+# platform: main's pushes always run the leg.
+MACOS_LINT_CHECK = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/ci/rust-version", *ROOT_RUST}
+PLATFORM_CODE = r"target_(os|vendor|family|env)|macos|cfg.*[^a-z_](unix|windows)[^a-z_]"
+
+
+def needs_macos_lint(paths, names_platform=lambda rust_files: True):
+    """Whether a pull request runs native-clippy on macOS. `names_platform` answers for the changed Rust files."""
+    paths = with_embedders(paths)
+    if any(path in MACOS_LINT_CHECK or path.startswith((".cargo/", "third_party/"))
+           or path.endswith(("Cargo.toml", "build.rs")) for path in paths):
+        return True
+    rust_files = [path for path in paths if path.endswith(".rs")]
+    return bool(rust_files) and names_platform(rust_files)
 
 
 def declared_internals(*revisions):
@@ -293,9 +312,11 @@ if __name__ == "__main__":
         print(f"required={str(needs(paths)).lower()}")
         print(f"server_build={str(needs_server_build(paths)).lower()}")
         if not args.launcher:
-            mod_api = needs_mod_api(paths, lambda files: mentions_replaceable(args.base, args.head, files),
+            mod_api = needs_mod_api(paths, lambda files: mentions("replaceable", args.base, args.head, files),
                                     declared_internals(args.base, args.head))
             print(f"mod_api={str(mod_api).lower()}")
             print(f"extension_pair={str(needs_extension_pair(paths)).lower()}")
             print(f"windows_wasm_cache={str(needs_windows_wasm_cache(paths)).lower()}")
             print(f"android={str(needs_android(paths)).lower()}")
+            macos = needs_macos_lint(paths, lambda files: mentions(PLATFORM_CODE, args.base, args.head, files))
+            print(f"macos_lint={str(macos).lower()}")

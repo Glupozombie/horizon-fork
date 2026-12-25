@@ -1067,13 +1067,15 @@ class VerifyGateTests(unittest.TestCase):
             "mod_api": "${{ steps.answers.outputs.mod_api }}",
             "extension_pair": "${{ steps.answers.outputs.extension_pair }}",
             "windows_wasm_cache": "${{ steps.answers.outputs.windows_wasm_cache }}",
-            "android": "${{ steps.answers.outputs.android }}"})
+            "android": "${{ steps.answers.outputs.android }}",
+            "macos_lint": "${{ steps.answers.outputs.macos_lint }}"})
         self.assertEqual(self.answers["env"], {"RUST": "${{ steps.rust.outputs.required }}",
                                                "LAUNCHER": "${{ steps.launcher.outputs.required }}",
                                                "MOD_API": "${{ steps.rust.outputs.mod_api }}",
                                                "EXTENSION_PAIR": "${{ steps.rust.outputs.extension_pair }}",
                                                "WINDOWS_WASM_CACHE": "${{ steps.rust.outputs.windows_wasm_cache }}",
-                                               "ANDROID": "${{ steps.rust.outputs.android }}"})
+                                               "ANDROID": "${{ steps.rust.outputs.android }}",
+                                               "MACOS_LINT": "${{ steps.rust.outputs.macos_lint }}"})
 
     def test_windows_cache_and_store_tests_run_as_parallel_legs_on_selected_pull_requests_and_pushes(self):
         job = self.jobs[WINDOWS_WASM_JOB]
@@ -1149,7 +1151,8 @@ class VerifyGateTests(unittest.TestCase):
         self.assertEqual(rust["env"], {"BASE_SHA": "${{ github.event.pull_request.base.sha }}",
                                        "HEAD_SHA": "${{ github.event.pull_request.head.sha }}"})
 
-    def answer(self, rust, launcher, mod_api, windows_wasm_cache="true", android="true", extension_pair="true"):
+    def answer(self, rust, launcher, mod_api, windows_wasm_cache="true", android="true", extension_pair="true",
+               macos_lint="true"):
         """(exit code, GITHUB_OUTPUT) of verify-scope's answers step."""
         with tempfile.TemporaryDirectory() as scratch:
             output = Path(scratch) / "output"
@@ -1157,20 +1160,20 @@ class VerifyGateTests(unittest.TestCase):
             result = self.bash(self.answers["run"], {"RUST": rust, "LAUNCHER": launcher, "MOD_API": mod_api,
                                                      "WINDOWS_WASM_CACHE": windows_wasm_cache,
                                                      "ANDROID": android, "EXTENSION_PAIR": extension_pair,
-                                                     "GITHUB_OUTPUT": str(output)})
+                                                     "MACOS_LINT": macos_lint, "GITHUB_OUTPUT": str(output)})
             return result.returncode, output.read_text()
 
     def test_the_answers_are_exactly_true_or_false(self):
-        self.assertEqual(self.answer("true", "false", "false", "false", "false", "false"),
+        self.assertEqual(self.answer("true", "false", "false", "false", "false", "false", "false"),
                          (0, "rust=true\nlauncher=false\nmod_api=false\nextension_pair=false\nwindows_wasm_cache=false\n"
-                             "android=false\n"))
+                             "android=false\nmacos_lint=false\n"))
         self.assertEqual(self.answer("false", "true", "true", "true"),
                          (0, "rust=false\nlauncher=true\nmod_api=true\nextension_pair=true\nwindows_wasm_cache=true\n"
-                             "android=true\n"))
+                             "android=true\nmacos_lint=true\n"))
         # A step that didn't run (a push, a manual run, no earlier commit): the part runs.
-        self.assertEqual(self.answer("", "", "", "", "", ""),
+        self.assertEqual(self.answer("", "", "", "", "", "", ""),
                          (0, "rust=true\nlauncher=true\nmod_api=true\nextension_pair=true\nwindows_wasm_cache=true\n"
-                             "android=true\n"))
+                             "android=true\nmacos_lint=true\n"))
         # `if` compares without case: FALSE would skip a part as false does. Refused, as anything else.
         for answers in [("FALSE", "false", "false"), ("false", "False", "false"), ("true", "yes", "true"),
                         ("0", "true", "true"), ("true", "false\nrust=false", "true"), ("true", "true", "FALSE"),
@@ -1529,10 +1532,13 @@ class NativeClippyTests(unittest.TestCase):
         self.assertIn("needs: verify-scope", native)
         self.assertIn("if: github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'", native)
         self.assertEqual(parsed["runs-on"], "${{ matrix.runner }}")
-        self.assertEqual(parsed["strategy"]["matrix"]["include"], [
-            {"os": "windows-2025", "runner": "blacksmith-8vcpu-windows-2025"},
-            {"os": "macos-15", "runner": "blacksmith-6vcpu-macos-15"},
-        ])
+        windows = {"os": "windows-2025", "runner": "blacksmith-8vcpu-windows-2025"}
+        macos = {"os": "macos-15", "runner": "blacksmith-6vcpu-macos-15"}
+        # Only an exact `false` leaves macOS out: no answer (main's pushes, try runs) runs both.
+        include = " ".join(parsed["strategy"]["matrix"]["include"].split())
+        choice = re.fullmatch(r"\$\{\{ fromJSON\(needs\.verify-scope\.outputs\.macos_lint == 'false' "
+                              r"&& '([^']*)' \|\| '([^']*)'\) \}\}", include)
+        self.assertEqual([json.loads(legs) for legs in choice.groups()], [[windows], [windows, macos]])
         self.assertIn("contents: read", native)
         self.assertIn("persist-credentials: false", native)
         self.assertNotRegex(native, r":\s*write|secrets\.|self-hosted")
