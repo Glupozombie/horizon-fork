@@ -124,7 +124,7 @@ def _decode_rust_string(raw):
     return "".join(out)
 
 
-CHAR = re.compile(r"'(\\.[^']*|[^\\'])'")
+CHAR = re.compile(r"'(\\u\{[0-9a-fA-F_]+\}|\\x[0-9a-fA-F]{2}|\\.|[^\\'])'")
 
 
 def tokenize(text):
@@ -175,7 +175,7 @@ def tokenize(text):
             i = j + 1
         else:
             # A char literal ('"', '\'', 'a') or a lifetime ('a).
-            m = CHAR.match(text, i, i + 12)
+            m = CHAR.match(text, i)
             if m:
                 blank(i, m.end())
                 i = m.end()
