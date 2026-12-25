@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -105,6 +106,72 @@ class PortLedgerJarOnlyTests(unittest.TestCase):
                         self.assertNotIn("Child.sourceOnly", stale)
                         self.assertNotIn("Child.tick", stale)
                         self.assertIn("Child.missing", stale)
+
+
+class PortLedgerParsedStoreTests(unittest.TestCase):
+    """A rebuild parses only the files whose content changed, and gives what a build from nothing gives."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.files = ["crates/example/src/a.rs", "crates/example/src/b.rs"]
+        self.write(self.files[0], "/// Thing.tick\nfn tick() { helper(); }\n")
+        self.write(self.files[1], "fn helper() {}\n")
+        self.write("sources/net/minecraft/test/Thing.java",
+                   "package net.minecraft.test;\n"
+                   "public class Thing { void tick() { int a = 1; } void other() { int b = 2; } }\n")
+
+    def write(self, path, text):
+        path = self.root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def build(self, out="output"):
+        """The ledger, and the Rust files this build parsed."""
+        read = []
+        parse = port_ledger.parse_rust
+
+        def parse_rust(path):
+            read.append(path)
+            return parse(path)
+
+        out = self.root / out
+        with mock.patch.multiple(port_ledger, ROOT=self.root, OUT=out, LEDGER=out / "ledger.json",
+                                 MAP_DIR=self.root / "maps", ORACLE_DIR=self.root / "oracles",
+                                 ProcessPoolExecutor=ThreadPoolExecutor, parse_rust=parse_rust), \
+                mock.patch.object(port_ledger, "rust_files", return_value=list(self.files)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            port_ledger.build([str(self.root / "sources")], [], 1)
+        return json.loads((out / "ledger.json").read_text()), read
+
+    def test_only_changed_files_are_parsed_again(self):
+        first, read = self.build()
+        self.assertEqual(read, self.files)
+        again, read = self.build()
+        self.assertEqual((again, read), (first, []))
+        self.write(self.files[1], "\n\n/// Thing.other\nfn other() {}\n")
+        changed, read = self.build()
+        self.assertEqual(read, [self.files[1]])
+        self.assertIn("net/minecraft/test/Thing#other", changed["ported"])
+        self.assertEqual(changed, self.build("fresh")[0])
+
+    def test_removed_and_renamed_files_leave_nothing_behind(self):
+        self.build()
+        self.files = ["crates/example/tests/a.rs"]
+        self.write(self.files[0], (self.root / "crates/example/src/a.rs").read_text())
+        moved, read = self.build()
+        self.assertEqual(read, self.files)  # the same text under another path is another result
+        self.assertEqual({fn["file"] for fn in moved["fns"]}, set(self.files))
+        self.assertEqual(moved, self.build("fresh")[0])
+
+    def test_a_damaged_store_or_another_parser_starts_over(self):
+        first, _ = self.build()
+        store = self.root / "output/parsed/rust.pickle"
+        store.write_bytes(store.read_bytes()[:40])
+        self.assertEqual(self.build(), (first, self.files))
+        with mock.patch.object(port_ledger, "parser_digest", return_value=["another"]):
+            self.assertEqual(self.build(), (first, self.files))
 
 
 class PortLedgerStaleScanTests(unittest.TestCase):
