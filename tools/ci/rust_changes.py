@@ -16,7 +16,8 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 from tools import release_train  # noqa: E402
 
 # The root workspace's manifest and toolchain files: the launcher's path crates inherit from them.
-ROOT_RUST = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml"}
+ROOT_RUST = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", ".clippy.toml",
+             "rust-toolchain"}
 # The check itself: a change to it runs it. install_rust.sh sets the job up (needs_rust already counts it: tools/ shell).
 LAUNCHER_CHECK = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/release_train.py",
                   "tools/ci/install_rust.sh"}
@@ -185,13 +186,26 @@ def mentions(pattern, base, head, paths):
 # leg, which every Rust change still runs, had not. Code that only macOS code calls can change without naming a
 # platform: main's pushes always run the leg.
 MACOS_LINT_CHECK = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/ci/rust-version", *ROOT_RUST}
-PLATFORM_CODE = r"target_(os|vendor|family|env)|macos|cfg.*[^a-z_](unix|windows)[^a-z_]"
+# The last part is a line of a cfg written over several: git grep matches line by line.
+PLATFORM_CODE = (r"target_(os|vendor|family|env|arch|endian)|macos|cfg.*[^a-z_](unix|windows)([^a-z_]|$)"
+                 r"|^ *((any|all|not)\()*(unix|windows)[),]*$")
+# Modules macOS builds and Linux lint may not, whose platform only the file declaring them names. Kept exact by
+# tests/test_ci_rust_changes.py, which finds every such declaration in crates/.
+MACOS_MODULES = {
+    "crates/horizon-mod-package/src/holder.rs",
+    "crates/horizon-mod-package/src/local_control/windows.rs",
+    "crates/horizon-mod-package/src/local_control/windows_tests.rs",
+    "crates/horizon-narrator/src/speech/mac.rs",
+    "crates/horizon-simd/src/neon/nibble.rs",
+    "crates/horizon-simd/src/wasm/nibble.rs",
+    "crates/horizon-threads/src/file_acl.rs",
+}
 
 
 def needs_macos_lint(paths, names_platform=lambda rust_files: True):
     """Whether a pull request runs native-clippy on macOS. `names_platform` answers for the changed Rust files."""
     paths = with_embedders(paths)
-    if any(path in MACOS_LINT_CHECK or path.startswith((".cargo/", "third_party/"))
+    if any(path in MACOS_LINT_CHECK or path in MACOS_MODULES or path.startswith((".cargo/", "third_party/"))
            or path.endswith(("Cargo.toml", "build.rs")) for path in paths):
         return True
     rust_files = [path for path in paths if path.endswith(".rs")]

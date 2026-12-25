@@ -9,8 +9,8 @@ import unittest
 
 from tests.symlinks import symlink_or_skip
 from tools.ci.rust_changes import (
-    EMBEDDED, PLATFORM_CODE, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions, needs_android,
-    needs_extension_pair, needs_launcher, needs_macos_lint, needs_mod_api, needs_rust, needs_rust_alone, needs_server_build, needs_tooling,
+    EMBEDDED, MACOS_MODULES, PLATFORM_CODE, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions,
+    needs_android, needs_extension_pair, needs_launcher, needs_macos_lint, needs_mod_api, needs_rust, needs_rust_alone, needs_server_build, needs_tooling,
     needs_windows_wasm_cache, selections,
 )
 
@@ -299,6 +299,31 @@ class EmbeddedFileTests(unittest.TestCase):
         self.assertEqual({target: set(sources) for target, sources in EMBEDDED.items()}, skipped)
 
 
+# A module in a file of its own, with the attributes above it.
+MODULE = re.compile(r"((?:^ *#\[(?:[^\[\]]|\[[^\]]*\])*\] *\n(?: *//.*\n)*)+) *"
+                    r"(?:pub(?:\([^)]*\))? +)?mod +(\w+) *;", re.M)
+# A cfg that can hold on macOS and not on the x86-64 Linux that lints.
+MACOS_GATE = re.compile(r'#\[cfg\([^\]]*("macos"|"apple"|"aarch64"|"little"'
+                        r'|not\((any\()?target_os = "linux"|not\(target_arch = "x86)')
+
+
+def macos_modules():
+    """The files under crates/ of modules only a cfg in another file marks as macOS code."""
+    tracked = set(subprocess.check_output(["git", "ls-files", "crates/*.rs"], text=True, cwd=ROOT).split())
+    found = set()
+    for source in tracked:
+        for attributes, name in MODULE.findall((ROOT / source).read_text(encoding="utf-8")):
+            if not MACOS_GATE.search(attributes):
+                continue
+            folder, file = posixpath.split(source)
+            path = re.search(r'#\[path = "([^"]+)"', attributes)
+            if file not in ("lib.rs", "main.rs", "mod.rs") and not path:
+                folder = f"{folder}/{file[:-3]}"
+            module = posixpath.normpath(posixpath.join(folder, path.group(1)[:-3] if path else name))
+            found |= {file for file in tracked if file == f"{module}.rs" or file.startswith(f"{module}/")}
+    return found
+
+
 class ModApiSelectionTests(unittest.TestCase):
     def test_the_game_the_generator_and_the_check_select_it(self):
         for path in ["crates/horizon-client/src/game/tick.rs", "crates/horizon-client/src/game.rs",
@@ -357,13 +382,23 @@ class ModApiSelectionTests(unittest.TestCase):
         self.assertFalse(needs_macos_lint(["crates/horizon-core/src/nbt.rs"], lambda files: False))
         self.assertFalse(needs_macos_lint(["docs/a.md", "tools/parity.py"], lambda files: True))
 
+    def test_the_macos_modules_are_every_one_that_names_no_platform_itself(self):
+        found = macos_modules()
+        self.assertIn("crates/horizon-narrator/src/speech/mac.rs", found)
+        silent = {path for path in found if subprocess.run(
+            ["grep", "-qE", "-e", PLATFORM_CODE, path], cwd=ROOT).returncode == 1}
+        self.assertEqual(MACOS_MODULES, silent)
+        for path in silent:
+            self.assertTrue(needs_macos_lint([path], lambda files: False), path)
+
     def test_platform_code_is_told_from_words_that_look_like_it(self):
         def names_platform(line):
             return subprocess.run(["grep", "-qE", "-e", PLATFORM_CODE], input=line, text=True).returncode == 0
 
         for line in ('#[cfg(not(any(target_os = "linux", target_os = "android")))]', "#[cfg(unix)]", "if cfg!(windows) {",
                      "#[cfg(not(windows))]", '#[cfg_attr(unix, path = "a.rs")]', 'target_vendor = "apple"',
-                     "mod macos;"):
+                     "mod macos;", '#[cfg(target_arch = "aarch64")]', "#[cfg(\n    unix\n)]",
+                     "#[cfg(any(\n    test,\n    not(windows),\n))]", "#[cfg(unix"):
             self.assertTrue(names_platform(line), line)
         for line in ("Items::GOLDEN_APPLE", "let windows = slice.windows(2);", "#[cfg(test)]", "unix_time()"):
             self.assertFalse(names_platform(line), line)
