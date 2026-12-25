@@ -7,6 +7,7 @@ use horizon_assets::item_model::DisplayContext;
 use horizon_client::{
     block_entity_render::vertex_light,
     collisions::SceneCollisions,
+    health::Attack,
     items::ItemStack,
     mesher::Vertex,
     mobs::{Damage, Mob, Species, Who},
@@ -221,6 +222,7 @@ impl Game<'_> {
         let mut rocket = self.new_rocket(at, stack, false, &mut random_source::entity());
         rocket.owner = Some(Who::Player);
         rocket.guest = self.lan_acting;
+        rocket.owner_uuid = self.player_uuid_of(rocket.guest);
         let id = rocket.id;
         self.rockets.push(rocket);
         // `Projectile.spawnProjectile`: the stack's `projectile_spawned` enchantment effects.
@@ -255,6 +257,9 @@ impl Game<'_> {
         rocket.angled = true;
         rocket.owner = owner;
         rocket.guest = self.lan_acting.filter(|_| owner == Some(Who::Player));
+        if owner == Some(Who::Player) {
+            rocket.owner_uuid = self.player_uuid_of(rocket.guest);
+        }
         let id = rocket.id;
         self.rockets.push(rocket);
         // `Projectile.spawnProjectileUsingShoot` runs the same spawned effects.
@@ -335,6 +340,7 @@ impl Game<'_> {
         let mut rocket = self.new_rocket(at, stack, true, &mut random_source::entity());
         rocket.owner = Some(Who::Player);
         rocket.guest = self.lan_acting;
+        rocket.owner_uuid = self.player_uuid_of(rocket.guest);
         let id = rocket.id;
         self.rockets.push(rocket);
         // `Projectile.spawnProjectile`: the stack's `projectile_spawned` enchantment effects.
@@ -575,13 +581,21 @@ impl Game<'_> {
             // `attachedToEntity` takes the full damage, a guest as well; every
             // other player in range and in sight takes the blast.
             let boosted = r.guest.filter(|_| r.attached);
+            let attack = Attack {
+                projectile: Some(r.id as i32),
+                projectile_entity: Some(("minecraft:firework_rocket", at)),
+                direct_nbt: self
+                    .predicate_nbt(|g| Some(g.rocket_nbt(r)))
+                    .map(std::sync::Arc::new),
+                ..Default::default()
+            };
             if r.attached && boosted.is_none() {
-                self.rocket_hurt_player(from, damage);
+                self.rocket_hurt_player(from, damage, &attack);
             } else {
-                self.rocket_blast_player(from, damage);
+                self.rocket_blast_player(from, damage, &attack);
             }
             if let Some(conn) = boosted {
-                self.as_guest(conn, |g| g.rocket_hurt_player(from, damage));
+                self.as_guest(conn, |g| g.rocket_hurt_player(from, damage, &attack));
             }
             // Every other player in the level (LAN guests, the players of a
             // server thread), each swapped in as the player.
@@ -594,7 +608,7 @@ impl Game<'_> {
                     .collect()
             });
             for conn in guests {
-                self.as_guest(conn, |g| g.rocket_blast_player(from, damage));
+                self.as_guest(conn, |g| g.rocket_blast_player(from, damage, &attack));
             }
             let hits: Vec<(u32, f32)> = {
                 let world = self.mob_world_base(&[]);
@@ -650,7 +664,9 @@ impl Game<'_> {
                 r.guest
                     .map_or_else(|| self.acting_player(), FightWho::Guest)
             });
-            self.rocket_blast_dragon(from, damage, reach, by);
+            self.each_dragon(None, |game, _| {
+                game.rocket_blast_dragon(from, damage, reach, by)
+            });
         }
         let camera = self.eye_position().unwrap_or(at);
         let v = [r.velocity.x, r.velocity.y, r.velocity.z];
@@ -793,7 +809,7 @@ impl Game<'_> {
     /// `FireworkRocketEntity.dealExplosionDamage` on a player that is not the rocket's
     /// `attachedToEntity`: within 5 blocks, when the rocket sees its feet or
     /// its middle (`ClipContext.Block.COLLIDER`, no fluids).
-    fn rocket_blast_player(&mut self, from: Vec3, damage: f32) {
+    fn rocket_blast_player(&mut self, from: Vec3, damage: f32, attack: &Attack) {
         // The splash query uses EntitySelector.NO_SPECTATORS. The attached
         // target is hurt directly, without that query's exclusion.
         if self.spectator() {
@@ -816,14 +832,14 @@ impl Game<'_> {
             })
         };
         if sees {
-            self.rocket_hurt_player(from, blast_damage(damage, from, feet));
+            self.rocket_hurt_player(from, blast_damage(damage, from, feet), attack);
         }
     }
     /// `hurtServer` with `damageSources().fireworks` from the rocket at
-    /// `from`: the rocket is the direct entity, so the player is knocked away
+    /// `from`: the rocket is the direct entity (`attack` holds it), so the player is knocked away
     /// from it and the death message names it; creative and spectator
     /// players are immune.
-    fn rocket_hurt_player(&mut self, from: Vec3, amount: f32) {
+    fn rocket_hurt_player(&mut self, from: Vec3, amount: f32, attack: &Attack) {
         // Ability, spectator and death refusals belong to hurtServer, after
         // its invulnerability observation (also for an attached target).
         // No mob ever owns a rocket.
@@ -832,7 +848,9 @@ impl Game<'_> {
         self.combat.projectile_direct =
             Some(Text::translate("entity.minecraft.firework_rocket", &[]));
         let at = [from.x, from.y, from.z];
-        self.hurt_player_from(amount, Some(at), "minecraft:fireworks", Some(None), false);
+        self.with_attack(attack.clone(), |g| {
+            g.hurt_player_from(amount, Some(at), "minecraft:fireworks", Some(None), false)
+        });
     }
     /// `FireworkEntityRenderer.submit`: the item (GROUND) facing the camera,
     /// lit at the rocket's light probe.
@@ -866,6 +884,27 @@ impl Game<'_> {
                 r.previous.y + (r.position.y - r.previous.y) * alpha,
                 r.previous.z + (r.position.z - r.previous.z) * alpha,
             );
+            // getLightProbePosition: the eye, 0.85 of its 0.25 height.
+            let light = vertex_light(self.world.light(
+                p.x.floor() as i32,
+                (p.y + 0.2125).floor() as i32,
+                p.z.floor() as i32,
+            ));
+            self.mark_motion(out.len(), Self::MOTION_OBJECT | u64::from(r.id));
+            if !self.mod_entity_pre(camera, out, || {
+                super::native_thing_draw::Thing::new(
+                    r.id,
+                    "minecraft:firework_rocket",
+                    alpha as f32,
+                    super::entity_culling::at(r.previous),
+                    super::entity_culling::at(r.position),
+                )
+                .turned(None, r.rotation)
+                .aged(r.life as f32)
+                .lit(light)
+            }) {
+                return;
+            }
             // `updateForNonLiving`: GROUND, owned by the rocket.
             let owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
             let state = self.resolve_item(&r.item, DisplayContext::Ground, Some(&owner), 0);
@@ -878,16 +917,9 @@ impl Game<'_> {
                     * glam::Mat4::from_rotation_y(std::f32::consts::PI)
                     * glam::Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2);
             }
-            // getLightProbePosition: the eye, 0.85 of its 0.25 height.
-            let light = self.world.light(
-                p.x.floor() as i32,
-                (p.y + 0.2125).floor() as i32,
-                p.z.floor() as i32,
-            );
             // Frame generation and temporal upscaling follow its own flight.
             self.mark_entity(out.len(), "minecraft:firework_rocket");
-            self.mark_motion(out.len(), Self::MOTION_OBJECT | u64::from(r.id));
-            self.submit_item_world(&state, pose, vertex_light(light), out);
+            self.submit_item_world(&state, pose, light, out);
         }
     }
 }

@@ -602,6 +602,13 @@ impl StructureState {
     fn ring_work(&self, context: &impl StartContext) -> &RingWork {
         self.ring_work.get_or_init(|| self.new_ring_work(context))
     }
+    /// The mods' placement types name their chunks once per dimension, before any is decided.
+    fn list_mod_placements(&self, context: &mut impl StartContext) {
+        self.registry
+            .list_mod_placements(&self.possible_sets, context.seed(), &mut |quart| {
+                self.biome_names.name(context.noise_biome(quart))
+            });
+    }
     /// Publish only complete tables. With one biome source a later caller
     /// can finish an interrupted warmup using the same per-search results.
     fn rings(
@@ -609,6 +616,7 @@ impl StructureState {
         context: &mut impl StartContext,
         keep_searching: &dyn Fn() -> bool,
     ) -> Option<&Rings> {
+        self.list_mod_placements(context);
         if let Some(rings) = self.rings.get() {
             return Some(rings);
         }
@@ -657,6 +665,7 @@ impl StructureState {
     /// Use a completed table when one exists. Otherwise resolve only the
     /// searches whose vanilla search squares can reach the chunk, where safe.
     fn rings_for(&self, context: &mut impl StartContext, chunk: ChunkPos) -> Cow<'_, Rings> {
+        self.list_mod_placements(context);
         if let Some(rings) = self.rings.get() {
             return Cow::Borrowed(rings);
         }
@@ -861,7 +870,7 @@ impl StructureState {
         saved_piece_id(piece)?;
         PoolPiece::from_saved(&tag_json(piece), resources, bindings)
             .ok()
-            .map(Piece::Pool)
+            .map(Piece::from)
     }
     /// A saved piece, as `StructureStart.loadStaticStart` loads it: a jigsaw
     /// piece from `PoolPiece::from_saved`, a template piece from
@@ -1138,7 +1147,7 @@ impl StructureState {
             .position(|s| s.name == structure)
             .ok_or_else(|| format!("unknown structure {structure}"))?;
         let pieces = (pieces.iter())
-            .map(|p| PoolPiece::from_saved(p, &self.resources, &self.bindings).map(Piece::Pool))
+            .map(|p| PoolPiece::from_saved(p, &self.resources, &self.bindings).map(Piece::from))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("{structure} at {chunk:?}: {e}"))?;
         if pieces.is_empty() {
@@ -1228,6 +1237,7 @@ impl StructureState {
     ) -> Option<(String, [i32; 3])> {
         let alias = context.alias();
         let seed = context.seed();
+        self.list_mod_placements(context);
         // Preserve lookup order for providers and give recursive exclusion
         // checks every candidate. Other random-spread sets cannot read rings.
         static NONE: Rings = Rings::new();
@@ -1286,8 +1296,14 @@ impl StructureState {
             match set.spacing() {
                 None => {
                     // Rings: nearest by the chunk's (8, 32, 8) block.
-                    let rings = self.rings(context, &|| true)?;
-                    let Some(chunks) = rings.get(&set.name) else {
+                    // A mod's placement that lists its chunks is searched the same way; one that
+                    // doesn't is not found, as `findNearestMapStructure` skips other types.
+                    let rings = if set.is_mod_placed() {
+                        spread_rings
+                    } else {
+                        self.rings(context, &|| true)?
+                    };
+                    let Some(chunks) = StructureRegistry::listed_chunks(set, rings) else {
                         continue;
                     };
                     let mut nearest: Option<(f64, ChunkPos, String)> = None;
@@ -1630,7 +1646,7 @@ pub(super) fn read_saved_start(
         }
         PoolPiece::from_saved(&tag_json(piece), resources, bindings)
             .ok()
-            .map(Piece::Pool)
+            .map(Piece::from)
     };
     if matches!(&def.kind, StructureKind::Monument(_)) {
         // `OceanMonumentStructure.regeneratePiecesAfterLoad` throws the saved rooms away,
@@ -2202,7 +2218,7 @@ mod tests {
             dest_projection: Projection::Rigid,
         });
         let mut pieces = Vec::with_capacity(64);
-        pieces.push(Piece::Pool(PoolPiece {
+        pieces.push(Piece::from(PoolPiece {
             element: Arc::new(PoolElement::Feature {
                 feature: "test:tree".into(),
                 projection: Projection::Rigid,
@@ -2254,7 +2270,7 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, rotation)| {
-                Piece::Pool(PoolPiece {
+                Piece::from(PoolPiece {
                     element: Arc::new(PoolElement::Feature {
                         feature: "test:tree".into(),
                         projection: Projection::TerrainMatching,

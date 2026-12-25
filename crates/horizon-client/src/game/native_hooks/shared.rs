@@ -1027,8 +1027,8 @@ pub(super) struct OpenNativeScreen {
     block_origin: Option<Pos>,
     screen: mod_api::Screen,
     /// The armour column's and the off-hand slot's top left, when the menu declares
-    /// `player_equipment`.
-    equipment: Option<[[f32; 2]; 2]>,
+    /// `player_equipment` and the screen shows them.
+    equipment: [Option<[f32; 2]>; 2],
     slot_icons: Vec<Option<String>>,
     data: Vec<i32>,
     extra: Option<horizon_protocol::menu_extra::Message>,
@@ -3159,7 +3159,10 @@ impl Game<'_> {
     /// where the WebAssembly mod of the same id kept its storage, so a
     /// player's settings carry over. Not created here.
     pub(super) fn native_data_dir(&self, mod_id: &str) -> PathBuf {
-        Self::mod_data_root().join(mod_id)
+        self.mods
+            .data_root
+            .get_or_init(Self::mod_data_root)
+            .join(mod_id)
     }
     pub(super) fn mod_data_root() -> PathBuf {
         Self::game_dir()
@@ -3177,7 +3180,7 @@ impl Game<'_> {
     /// Shows these recipes in the panel instead of its items, as many as
     /// fit a page, under `title` and a back button, with a row of `tabs`
     /// (each an icon; `tab` is the selected one) between them. At most 256
-    /// recipes and 16 tabs; no recipes shows the items again. The same title
+    /// recipes and 64 tabs; no recipes shows the items again. The same title
     /// and tab again keep the page the player turned to.
     pub(super) fn native_panel_recipes(
         &mut self,
@@ -4092,11 +4095,9 @@ impl Game<'_> {
         mod_menu(c.menu.as_deref()?).map(|(menu, _)| menu)
     }
     /// A data slot of window `window`'s menu (`ContainerSetData`); false
-    /// when no mod screen is showing for that window.
+    /// when no mod screen is open for that window. One covered by another
+    /// screen takes it too: the host does not send the value again.
     pub(super) fn native_screen_data(&mut self, window: i32, id: i16, value: i16) -> bool {
-        if self.shown_native_screen().is_none() {
-            return false;
-        }
         self.mod_screen
             .as_mut()
             .is_some_and(|s| s.set_short(window, id, value))
@@ -4109,9 +4110,6 @@ impl Game<'_> {
             log::debug!("Horizon: a bad menu data payload");
             return;
         };
-        if self.shown_native_screen().is_none() {
-            return;
-        }
         let Some(screen) = self.mod_screen.as_mut() else {
             return;
         };
@@ -4124,14 +4122,10 @@ impl Game<'_> {
     /// Where the open mod screen puts container slot `slot`.
     pub(super) fn native_screen_slot(&self, slot: usize) -> Option<(f32, f32)> {
         let s = self.shown_native_screen()?;
-        s.screen
-            .slots
-            .get(slot)?
-            .as_ref()
-            .map(|s| (s[0], s[1]))
+        s.screen.slots.get(slot)?.as_ref().map(|s| (s[0], s[1]))
     }
     /// The container slots the open mod screen shows (300.. ids), plus
-    /// 560..565 when the menu declares `player_equipment`.
+    /// the equipment slots it places (560..564 the armour, 564 the off hand).
     pub(super) fn native_screen_slots(&self) -> Option<Vec<usize>> {
         let s = self.shown_native_screen()?;
         let shown = s.screen.slots.iter().enumerate();
@@ -4139,30 +4133,34 @@ impl Game<'_> {
             .filter(|(_, p)| p.is_some())
             .map(|(i, _)| 300 + i)
             .collect();
-        if s.equipment.is_some() {
-            out.extend(560..565);
+        let [armor, offhand] = s.equipment;
+        if armor.is_some() {
+            out.extend(560..564);
         }
+        out.extend(offhand.map(|_| 564));
         Some(out)
     }
     /// How many of those slots `native_screen_slots` lists, without building
     /// it (`Game::slot_count` asks every frame).
     pub(super) fn native_screen_slot_count(&self) -> Option<usize> {
         let s = self.shown_native_screen()?;
+        let [armor, offhand] = s.equipment;
         Some(
             s.screen.slots.iter().filter(|p| p.is_some()).count()
-                + if s.equipment.is_some() { 5 } else { 0 },
+                + if armor.is_some() { 4 } else { 0 }
+                + usize::from(offhand.is_some()),
         )
     }
     /// Top-left of the armour column on the open mod screen, when the menu
-    /// declares `player_equipment`.
+    /// declares `player_equipment` and it shows them.
     pub(super) fn native_screen_armor(&self) -> Option<(f32, f32)> {
-        let [[x, y], _] = self.shown_native_screen()?.equipment?;
+        let [x, y] = self.shown_native_screen()?.equipment[0]?;
         Some((x, y))
     }
     /// Top-left of the off-hand slot on the open mod screen, when the menu
-    /// declares `player_equipment`.
+    /// declares `player_equipment` and it shows it.
     pub(super) fn native_screen_offhand(&self) -> Option<(f32, f32)> {
-        let [_, [x, y]] = self.shown_native_screen()?.equipment?;
+        let [x, y] = self.shown_native_screen()?.equipment[1]?;
         Some((x, y))
     }
     /// The first row of the player's inventory on the open mod screen.
@@ -4373,7 +4371,7 @@ impl Game<'_> {
             self.settings
                 .mods
                 .info
-                .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, None));
+                .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()));
             Installed {
                 id: m.id.clone(),
                 title: [m.name.as_str(), " ", m.version.as_str()].concat(),
@@ -4383,10 +4381,28 @@ impl Game<'_> {
                 native: None,
             }
         }));
-        self.settings
-            .mods
-            .installed
-            .retain(|row| !rows.iter().any(|code| code.id == row.id));
+        let refused: Vec<_> = (native.refused().iter())
+            .map(|package| {
+                let m = &package.manifest;
+                self.settings
+                    .mods
+                    .info
+                    .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()));
+                Installed {
+                    id: m.id.clone(),
+                    title: [m.name.as_str(), " ", m.version.as_str()].concat(),
+                    description: m.description.clone(),
+                    problem: crate::entry::code_refusal(&m.id)
+                        .map(|why| format!("Not loaded: {why}")),
+                    dev: false,
+                    native: None,
+                }
+            })
+            .collect();
+        self.settings.mods.installed.retain(|row| {
+            !(rows.iter().chain(&refused)).any(|code| code.id == row.id)
+        });
+        self.settings.mods.installed.extend(refused);
         for mut row in rows {
             let settings = self.native_page_settings(&row.id);
             let mappings: Vec<KeyMapping> = registered
@@ -4627,6 +4643,12 @@ impl Game<'_> {
             blocks_per_pixel: finite(m.blocks_per_pixel, 0.5, 4.0),
             ..m
         })
+    }
+    /// Markers native mods put on the minimap this frame.
+    pub(super) fn native_minimap_markers_now(&self) -> Vec<mod_api::MinimapMarker> {
+        let mut markers = Vec::new();
+        self.native_minimap_markers(&mut markers);
+        markers
     }
 }
 
@@ -5380,7 +5402,14 @@ mod tests {
             let error = root.unwrap_err().to_string();
             assert!(error.contains("be_test:shared"), "{error}");
             assert!(error.contains("be_test:missing"), "{error}");
-            assert!(!std::path::Path::new(".horizon-cache").exists());
+            // Nothing was prepared: at most the lock the preparation ran under.
+            for entry in std::fs::read_dir(".horizon-cache/mod-content")
+                .into_iter()
+                .flatten()
+            {
+                let path = entry.unwrap().path();
+                assert_eq!(path.extension(), Some("lock".as_ref()), "{path:?}");
+            }
             return;
         }
         if let Some(id) = unknown {
@@ -6279,7 +6308,7 @@ mod tests {
             block_origin: None,
             block: Some("gtmod:machine".into()),
             screen: mod_api::Screen::default(),
-            equipment: None,
+            equipment: [None; 2],
             slot_icons: Vec::new(),
             data: Vec::new(),
             extra: None,
@@ -6300,7 +6329,7 @@ mod tests {
             block_origin: None,
             block: Some("gtmod:machine".into()),
             screen: mod_api::Screen::default(),
-            equipment: None,
+            equipment: [None; 2],
             slot_icons: Vec::new(),
             data: Vec::new(),
             extra: None,
@@ -7285,7 +7314,7 @@ pub(super) mod particle_count_tests {
 id = "particle_frame"
 name = "Particle Frame"
 version = "1.0.0"
-api = "0.1"
+api = "0.2"
 [material]
 file = "material.wgsl"
 [[particle_lights]]

@@ -1263,7 +1263,7 @@ impl Game<'_> {
             consumed = used.is_some_and(|u| u.1);
             let swung = used.map(|u| u.0);
             self.lan_swing_back(conn, swung);
-            self.guest_use_sounds(conn, logged, heard);
+            self.guest_use_sounds(conn, hit.pos, logged, heard);
             // A placement that did nothing at the top or bottom of the
             // world says why. Vanilla asks twice for the top (once
             // before the swing, once in the check that also has the
@@ -1678,7 +1678,7 @@ impl Game<'_> {
             .mobs
             .iter()
             .position(|m| m.id as i32 == id && !m.removed && m.alive())
-            .filter(|_| self.dragon.as_ref().is_none_or(|d| d.id as i32 != id))
+            .filter(|_| self.dragon.get(id as u32).is_none())
         {
             let Some(host) = self.lan.as_ref() else {
                 return Err(AttackRefused::Stale);
@@ -2094,6 +2094,8 @@ mod provenance_tests {
                 })
                 .unwrap();
             game.as_guest(12, |_| {}).unwrap();
+            // The result is offered before it can be taken.
+            game.guest_craft_result(12);
             let grid = game
                 .lan
                 .as_ref()

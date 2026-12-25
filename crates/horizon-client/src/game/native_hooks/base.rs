@@ -867,6 +867,12 @@ impl Game<'_> {
     ) {
         self.fire_compute_fov(partial, camera, degrees);
     }
+    /// First-person hand field of view, after normal calculation and before its projection is
+    /// made. The world's field of view is `compute_fov`. Not called without a local player.
+    /// Only finite values in 1..=179 degrees replace the computed FOV.
+    pub(in crate::game) fn native_compute_hand_fov(&self, partial: f32, degrees: &mut f32) {
+        self.fire_compute_hand_fov(partial, degrees);
+    }
     /// The zoom a native mod asks for, applied while playing (the spyglass's
     /// own view wins): set `zoom` when it is none yet.
     pub(in crate::game) fn native_zoom(&self, zoom: &mut Option<mod_api::Zoom>) {
@@ -4845,6 +4851,32 @@ impl Game<'_> {
         }
         draw_gui_sprite(&self.gui.atlas, batch, name, src, dst, tint)
     }
+    /// A quad of corners `corners` (in GUI pixels, in order round it) showing sprite `name`, with
+    /// `uv` the texture coordinates of each corner in sprite units, every texel multiplied by
+    /// `tint` (`0xAARRGGBB`) when there is one. Atlas sprite UVs must stay in `0..=1`; dynamic
+    /// textures sample with their own sampler. False, with nothing drawn, when there is no such
+    /// sprite, a corner, UV or `translation` is not finite, or an atlas sprite UV is outside
+    /// `0..=1`.
+    pub(in crate::game) fn native_sprite_quad(
+        &self,
+        batch: &mut HudBatch,
+        name: &str,
+        corners: [[f32; 2]; 4],
+        uv: [[f32; 2]; 4],
+        tint: Option<u32>,
+        translation: [f32; 2],
+    ) -> bool {
+        draw_sprite_quad(
+            &self.gui.atlas,
+            &self.dynamic_textures,
+            batch,
+            name,
+            corners,
+            uv,
+            tint,
+            translation,
+        )
+    }
     /// Item `item`'s icon (`mymod:machine`) with its top left at `at`,
     /// `size` GUI pixels square (16 in a slot); false for an unknown item.
     pub(in crate::game) fn native_item(
@@ -4945,7 +4977,14 @@ impl Game<'_> {
         }
         // What `screen_hooks_open` would refuse: the mod's
         // screen would be up with no hook to draw or click it.
-        let blocked = self.renderer.is_none() || self.mod_screen_blocked();
+        if self.renderer.is_none() {
+            return self.mod_screen() == Some(mod_id);
+        }
+        self.open_mod_screen(mod_id)
+    }
+    /// [`Self::mod_screen_open`] once a window is known to draw the screen.
+    fn open_mod_screen(&mut self, mod_id: &str) -> bool {
+        let blocked = self.mod_screen_blocked();
         let owner = self.mod_screen();
         if let Some(open) = mod_screen_opens(self.screen, blocked, owner, mod_id) {
             return open;
@@ -5106,7 +5145,11 @@ impl Game<'_> {
         }
         self.list_native_mods();
         let Some(index) = self.settings.mods.installed.iter().position(|row| {
-            row.id == mod_id && row.native.as_ref().is_some_and(|page| !page.settings.is_empty())
+            row.id == mod_id
+                && row
+                    .native
+                    .as_ref()
+                    .is_some_and(|page| !page.settings.is_empty())
         }) else {
             return false;
         };
@@ -5565,7 +5608,7 @@ mod held_break_slot_tests {
     #[test]
     #[ignore = "daily"]
     fn held_durability_retains_the_stack_hand_and_explicit_break_slot() {
-        use crate::game::{load_resources, Audio, Game, Hand, Options, Progress, Settings};
+        use crate::game::{Audio, Game, Hand, Options, Progress, Settings, load_resources};
         use horizon_client::{items::ItemStack, motion::PlayerMotion};
         use horizon_core::equipment_slot::EquipmentSlot;
         use horizon_core::geometry::Vec3;

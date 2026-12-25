@@ -211,6 +211,7 @@ impl Game<'_> {
                 }
                 r.lerps.remove(&id);
                 r.stepped.remove(&id);
+                r.glowing.remove(&id);
                 r.entities.insert(
                     id,
                     Tracked {
@@ -363,7 +364,7 @@ mod tests {
                 }))
                 .unwrap();
                 game.end.step_remote_eyes();
-                assert_eq!(game.end.eye_motions().next().unwrap().1.x, 0.5);
+                assert_eq!(game.end.eye_motions().next().unwrap().2.x, 0.5);
                 assert!(!game.remote.as_ref().unwrap().general_entities.contains(7));
             });
         });

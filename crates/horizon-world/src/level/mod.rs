@@ -1407,6 +1407,10 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// LevelChunk.setBlockState does. The actual state is supplied; an existing
     /// valid same-block instance must survive. Defaults to no additional factory.
     fn ensure_block_entity(&mut self, _pos: BlockPos, _state: BlockStateId) {}
+    /// The block entity of the second half `Block.setPlacedBy` puts beside a placed block (a door's
+    /// upper half), which `LevelChunk.setBlockState` makes as for any `EntityBlock`. The placed
+    /// position's own is made by the caller of the placement.
+    fn ensure_companion_block_entity(&mut self, _pos: BlockPos, _state: BlockStateId) {}
     /// EntityBlock class identity, independent of whether this particular
     /// state's factory creates an instance (e.g. an empty machine cage).
     fn has_native_block_entity(&self, _state: BlockStateId) -> bool {
@@ -1477,6 +1481,14 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// Biome identifier at `pos` (`minecraft:plains`), for features placed by
     /// block behaviour (bone meal flowers). None when unknown.
     fn biome_name(&self, _pos: BlockPos) -> Option<&str> {
+        None
+    }
+    /// The climate of the biome at `pos` from the level's own biomes. A client on a server has
+    /// no worldgen features to look it up in and answers rain and snow from this.
+    fn biome_temperature(
+        &self,
+        _pos: BlockPos,
+    ) -> Option<crate::worldgen::biome_temperature::BiomeTemperatureSettings> {
         None
     }
     /// World seed (`WorldGenLevel.getSeed`) for seed-derived feature noise.
@@ -1742,6 +1754,11 @@ impl Behaviours {
     pub fn is_randomly_ticking(&self, state: BlockStateId) -> bool {
         self.has_flag(state, data::state_flags::RANDOM_TICKS)
     }
+    /// Java's `instanceof ShulkerBoxBlock` (`ShulkerBoxBlockEntity`'s slots,
+    /// the dropped box's contents).
+    pub fn is_shulker_box(&self, state: BlockStateId) -> bool {
+        self.data(state).is(classes::Class::ShulkerBox)
+    }
     /// Whether the exported vanilla support cache can answer for this state.
     pub fn has_cached_support(&self, state: BlockStateId) -> bool {
         !self.data(state).dynamic_shape && self.facts(state).sturdy & (1 << 30) == 0
@@ -1886,6 +1903,15 @@ impl Behaviours {
     ) {
         self.sim(level, ticks)
             .ice_destroyed_by_player(pos, destroyed, prevents_melting);
+    }
+    /// `BrittleIceBlock.stepOn` for an entity that may crack the ice at `pos`.
+    pub fn brittle_ice_step<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+    ) {
+        self.sim(level, ticks).brittle_ice_step(pos);
     }
     /// `TurtleEggBlock.playerDestroy` after the drops: a mined stack of eggs
     /// loses one egg and the rest stay. `destroyed` is the state that was broken.
@@ -2296,6 +2322,9 @@ pub(crate) struct Sim<'a, L: LevelAccess + ?Sized> {
     /// above the build limit during this placement, so vanilla would have
     /// told the placing server player (`sendBuildLimitMessage`).
     pub scaffolding_too_high: bool,
+    /// Where `set_placed_by` is writing the second half of a placed block, whose
+    /// block entity the write makes too (`LevelAccess::ensure_companion_block_entity`).
+    pub(crate) companion: Option<BlockPos>,
 }
 /// A read-only view of a level for the queries that change nothing: `SignalGetter`,
 /// and the block, shape and moving-piston reads its wire connections ask. `Sim`
@@ -2346,6 +2375,7 @@ impl Behaviours {
             signal_ticks: None,
             wire_signal_off: std::cell::Cell::new(false),
             scaffolding_too_high: false,
+            companion: None,
         }
     }
 }

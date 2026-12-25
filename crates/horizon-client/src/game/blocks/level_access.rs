@@ -74,6 +74,23 @@ impl LevelAccess for GameLevel<'_> {
             self.world.block_entities.insert(key, entity);
         }
     }
+    fn ensure_companion_block_entity(&mut self, pos: BlockPos, state: BlockStateId) {
+        let key = (pos.x, pos.y, pos.z);
+        let declared = self
+            .registry
+            .state(state)
+            .is_some_and(|s| horizon_client::block_entity_types::type_for(&s.name).is_some());
+        // A state-aware one was made in the write itself.
+        if !declared
+            || self.world.block_entities.stateful_entity(state.0)
+            || self.world.block_entities.get(&key).is_some()
+        {
+            return;
+        }
+        if let Some(entity) = self.new_block_entity_for_state(state) {
+            self.world.block_entities.insert(key, entity);
+        }
+    }
     fn observe_block_changed(&self, pos: BlockPos, old: BlockStateId, new: BlockStateId) {
         if self.native_authoritative {
             self.native_block_changed(self.dimension, pos, old, new);
@@ -988,6 +1005,17 @@ impl LevelAccess for GameLevel<'_> {
         let chunk = self.world.chunks.get(&(pos.x >> 4, pos.z >> 4))?;
         Some(&self.biomes.get(chunk.biome(pos.x, pos.y, pos.z)).name)
     }
+    fn biome_temperature(
+        &self,
+        pos: BlockPos,
+    ) -> Option<horizon_world::worldgen::biome_temperature::BiomeTemperatureSettings> {
+        let chunk = self.world.chunks.get(&(pos.x >> 4, pos.z >> 4))?;
+        Some(
+            self.biomes
+                .get(chunk.biome(pos.x, pos.y, pos.z))
+                .temperature_settings(),
+        )
+    }
     fn world_seed(&self) -> i64 {
         self.seed
     }
@@ -1398,7 +1426,7 @@ impl LevelAccess for GameLevel<'_> {
         {
             entity.clean_stacks(&self.items.component_defaults);
             self.world.block_entities.insert(key, entity);
-            if tag.get("LootTable").is_some() {
+            if tag.get("LootTable").is_some() || tag.get(horizon_client::block_entity_nbt::WAITING_LOOT).is_some() {
                 self.emit(LevelEvent::ContainerLootTable { pos, tag });
             }
         }

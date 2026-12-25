@@ -320,9 +320,8 @@ impl Game<'_> {
                     // the shape updates the write causes (the upper door
                     // half's correction) are previewed too; the changes stay
                     // dry until the server acknowledges the use.
-                    let placed = super::super::block_items::item_block_state_in(
-                        registry, state, stack,
-                    );
+                    let placed =
+                        super::super::block_items::item_block_state_in(registry, state, stack);
                     if placed != state {
                         b.set_block(
                             &mut level,
@@ -384,11 +383,7 @@ impl Game<'_> {
                         1.0,
                     ));
                 }
-                (
-                    picked.is_some(),
-                    Some(level.into_changes()),
-                    sounds,
-                )
+                (picked.is_some(), Some(level.into_changes()), sounds)
             });
         }
         let Some((content, sound, _)) = self.predicted_bucket_contents(stack) else {
@@ -606,10 +601,11 @@ impl Game<'_> {
             || matches!(
                 &*stack.item,
                 "minecraft:crossbow"
-                | "minecraft:trident"
-                | "minecraft:spyglass"
-                | "minecraft:ender_eye"
-        ) || horizon_client::spear::Kinetic::of(&stack.item).is_some()
+                    | "minecraft:trident"
+                    | "minecraft:spyglass"
+                    | "minecraft:ender_eye"
+            )
+            || horizon_client::spear::Kinetic::of(&stack.item).is_some()
             || self.blocks_attacks(stack).is_some()
             || self.patched_held_use(stack)
     }
@@ -621,11 +617,18 @@ impl Game<'_> {
     /// `LivingEntity.updateUsingItem` never completes one.
     pub(super) fn patched_held_use_body(&self, stack: &ItemStack) -> bool {
         let (ticks, blocks) = horizon_client::item_sync::patched_use(stack);
-        ticks.map_or(blocks, |ticks| ticks > 0)
-            && self
-                .items()
-                .get(&stack.item)
-                .is_none_or(|i| i.consumable.is_none())
+        match ticks {
+            Some(ticks) => {
+                ticks > 0
+                    && self
+                        .items()
+                        .get(&stack.item)
+                        .is_none_or(|i| i.consumable.is_none())
+            }
+            // `Item.use` asks the consumable first: `blocks_attacks` counts for a
+            // stack without one, or whose own the server took away.
+            None => blocks && self.consumable(stack).is_none(),
+        }
     }
 
     /// The rest of Minecraft.startUseItem once the main hand's target passed:
@@ -870,7 +873,7 @@ impl Game<'_> {
         if let Some(consumable) = self.consumable(&stack) {
             self.emit_consume(&consumable, &stack, 16);
         }
-        if let Some((nutrition, saturation)) = info.food
+        if let Some((nutrition, saturation)) = horizon_client::item_sync::food(&stack, info.food)
             && let Some(r) = self.remote.as_mut()
         {
             // FoodData.eat(nutrition, saturation), as finish_consuming does;
@@ -965,7 +968,11 @@ mod tests {
             pos,
             hit_pos: BlockPos::new(pos.x, pos.y - 1, pos.z),
             face: Direction::Up,
-            hit: Vec3::new(f64::from(pos.x) + 0.5, f64::from(pos.y), f64::from(pos.z) + 0.5),
+            hit: Vec3::new(
+                f64::from(pos.x) + 0.5,
+                f64::from(pos.y),
+                f64::from(pos.z) + 0.5,
+            ),
             inside: false,
             source: PlacementSource::Player {
                 yaw: 0.0,
@@ -1056,18 +1063,18 @@ mod tests {
                 level: &dyn LevelHost,
                 event: &mut StateForPlacementEvent<'_>,
             ) -> Option<Option<mod_api::BlockState>> {
-                if [event.context.pos.x, event.context.pos.y, event.context.pos.z] == REFUSED_PLACE
+                if [
+                    event.context.pos.x,
+                    event.context.pos.y,
+                    event.context.pos.z,
+                ] == REFUSED_PLACE
                 {
                     return Some(None);
                 }
                 let rotated = level.state_with_property(event.state, "axis", "x")?;
                 Some(Some(rotated))
             }
-            fn can_survive(
-                &self,
-                _: &dyn LevelHost,
-                event: &mut CanSurviveEvent,
-            ) -> Option<bool> {
+            fn can_survive(&self, _: &dyn LevelHost, event: &mut CanSurviveEvent) -> Option<bool> {
                 Some([event.pos.x, event.pos.y, event.pos.z] != REFUSED_SURVIVE)
             }
         }
@@ -1080,7 +1087,8 @@ mod tests {
             }
         }
 
-        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("mod_place_rule", Box::new(Mod))].into();
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("mod_place_rule", Box::new(Mod))].into();
         mod_platform::testing::with_mods(mods.clone(), || {
             crate::game::api_values::install_parts(&mods).unwrap();
             with_client_game(|game| {
@@ -1132,14 +1140,22 @@ mod tests {
                         .is_none(),
                     "state_for_placement refusal suppresses client prediction"
                 );
-                assert_eq!(game.world.block(REFUSED_PLACE[0], REFUSED_PLACE[1], REFUSED_PLACE[2]), air);
+                assert_eq!(
+                    game.world
+                        .block(REFUSED_PLACE[0], REFUSED_PLACE[1], REFUSED_PLACE[2]),
+                    air
+                );
 
                 assert!(
                     game.remote_can_place(&hit_above(REFUSED_SURVIVE), &log)
                         .is_none(),
                     "can_survive refusal suppresses client prediction"
                 );
-                assert_eq!(game.world.block(REFUSED_SURVIVE[0], REFUSED_SURVIVE[1], REFUSED_SURVIVE[2]), air);
+                assert_eq!(
+                    game.world
+                        .block(REFUSED_SURVIVE[0], REFUSED_SURVIVE[1], REFUSED_SURVIVE[2]),
+                    air
+                );
 
                 let (pos, changes) = game
                     .remote_can_place(&hit_above(ALLOWED), &log)
@@ -1147,7 +1163,10 @@ mod tests {
                 assert_eq!([pos.x, pos.y, pos.z], ALLOWED);
                 assert_eq!(
                     changes,
-                    vec![(BlockPos::new(ALLOWED[0], ALLOWED[1], ALLOWED[2]), expected_log)]
+                    vec![(
+                        BlockPos::new(ALLOWED[0], ALLOWED[1], ALLOWED[2]),
+                        expected_log
+                    )]
                 );
                 assert_eq!(game.world.block(ALLOWED[0], ALLOWED[1], ALLOWED[2]), air);
 
@@ -1202,9 +1221,7 @@ fn client_block_use_answer(
         }
         // PumpkinBlock.useItemOn: shears on an uncarved pumpkin returns SUCCESS
         // on the client too (the server carves it).
-        "minecraft:pumpkin" | "minecraft:tnt" if can_modify => {
-            Some(InteractionResult::Success)
-        }
+        "minecraft:pumpkin" | "minecraft:tnt" if can_modify => Some(InteractionResult::Success),
         // WeatheringCopperGolemStatueBlock.useItemOn: an axe on an unaffected
         // (unoxidized, unwaxed) statue removes the statue and returns SUCCESS
         // on the client too; weathered/waxed statues pass to AxeItem.useOn.

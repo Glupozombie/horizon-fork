@@ -22,7 +22,7 @@ use horizon_core::{
 };
 use horizon_mod_package::content::{
     Block, BlockEntityType, BlockShapes, Content, CreativeTab, EntityType, FluidLook, MenuType,
-    MobEffect, Rarity, StateProperty, StateValues, VanillaBlockShapes, VanillaShape,
+    MobEffect, Potion, Rarity, StateProperty, StateValues, VanillaBlockShapes, VanillaShape,
     sort_creative_tabs,
 };
 use horizon_mod_package::manifest::{
@@ -103,6 +103,13 @@ pub fn mob_effects_with_owners(mods: &[ContentMod]) -> Vec<(&str, &MobEffect)> {
         .collect();
     effects.sort_by(|(_, a), (_, b)| a.id.cmp(&b.id));
     effects
+}
+
+/// The mods' potions in registry order, by id as effects are.
+pub fn potions(mods: &[ContentMod]) -> Vec<&Potion> {
+    let mut potions: Vec<&Potion> = mods.iter().flat_map(|m| &m.content.potions).collect();
+    potions.sort_by(|a, b| a.id.cmp(&b.id));
+    potions
 }
 
 /// The mods' fluids in registry order, by id as effects are. Each takes two
@@ -1088,6 +1095,7 @@ struct Plan<'a> {
     /// Every vanilla item id, including items omitted from the search tab.
     vanilla_items: BTreeSet<String>,
     effects: Vec<&'a MobEffect>,
+    potions: Vec<&'a Potion>,
     fluids: Vec<&'a FluidLook>,
     entity_types: Vec<&'a EntityType>,
     block_entity_types: Vec<&'a BlockEntityType>,
@@ -1095,7 +1103,7 @@ struct Plan<'a> {
     menu_types: Vec<&'a MenuType>,
     /// The mods' entity-context shapes for vanilla states (`vanilla_block_shapes`).
     vanilla_contexts: VanillaContexts,
-    /// The mods' vanilla block shapes left out, one line each.
+    /// The mods' vanilla block shapes and creative tab stacks left out, one line each.
     warnings: Vec<String>,
     /// Vanilla's state count (the tables' length before).
     states: usize,
@@ -1103,8 +1111,8 @@ struct Plan<'a> {
     defaults: BTreeMap<String, u32>,
     /// The gameplay rows' sound objects, by block, for `sounds` overrides.
     sounds: BTreeMap<String, J>,
-    /// The mods' creative tabs, in display order.
-    tabs: Vec<&'a CreativeTab>,
+    /// The mods' creative tabs, in display order, without the stacks that cannot be shown.
+    tabs: Vec<CreativeTab>,
     /// The mods' English names of their items and blocks (`item.<ns>.<path>`,
     /// `block.<ns>.<path>`), for the search tab.
     names: BTreeMap<String, String>,
@@ -1306,6 +1314,43 @@ fn validate_components(
     Ok(())
 }
 
+/// The components `Item.use` starts another use for, which an item with `shrink_after_ticks`
+/// cannot also have.
+const USE_COMPONENTS: [&str; 4] = [
+    "minecraft:consumable",
+    "minecraft:equippable",
+    "minecraft:blocks_attacks",
+    "minecraft:kinetic_weapon",
+];
+
+/// Why a creative tab cannot show a stack with `components`; `timed` when its item has
+/// `shrink_after_ticks`. A stack may carry any type the game has, more than an item's own entry.
+fn tab_stack_error(components: Option<&Tag>, timed: bool) -> Option<String> {
+    let Some(Tag::Compound(components)) = components else {
+        return None;
+    };
+    components.iter().find_map(|(key, value)| {
+        let key = key.to_string_lossy();
+        let kind = key.strip_prefix('!').unwrap_or(&key);
+        let custom = horizon_protocol::item::custom::id(kind).is_some();
+        if !custom && !horizon_client_core::DATA_COMPONENT_TYPES.contains(&kind) {
+            return Some(format!("{kind} is not a known component type"));
+        }
+        if kind != key {
+            return None;
+        }
+        if custom {
+            return horizon_core::nbt::validate_component_value(value)
+                .err()
+                .map(|e| format!("component {key}: {e}"));
+        }
+        let worn_only =
+            kind == "minecraft:equippable" && value.get("swappable") == Some(&Tag::Byte(0));
+        (timed && USE_COMPONENTS.contains(&kind) && !worn_only)
+            .then(|| format!("{kind} is a second use beside the item's shrink_after_ticks"))
+    })
+}
+
 /// An item's component patch on its entry; `known` holds every type a vanilla item has, so typos fail.
 /// A type no vanilla item has by default but the engine decodes (`minecraft:unbreakable`,
 /// `minecraft:dyed_color`, `minecraft:base_color`...) is a real vanilla type and counts too.
@@ -1391,6 +1436,7 @@ impl Plan<'_> {
 }
 
 mod block_rules;
+mod data_repair;
 /// Content entity rows preserve template numbers and carry sound selections.
 mod entity_sounds;
 mod light_rows;
@@ -1713,6 +1759,16 @@ impl<'a> Plan<'a> {
                         context_shapes.insert(format!("{channel}_{}", kind.name()), resolve(spec)?);
                     }
                 }
+                // A shulker box's outline follows its lid, but one the mod gives stays as given.
+                if let (Some(_), Some(shapes)) = (&decl.shapes, &shapes)
+                    && decl.template.ends_with("shulker_box")
+                {
+                    for kind in ["item", "player", "living", "other"] {
+                        context_shapes
+                            .entry(format!("outline_{kind}"))
+                            .or_insert_with(|| shapes.clone());
+                    }
+                }
                 if let Some(spec) = &decl.interaction_shapes {
                     context_shapes.insert("interaction".into(), resolve(spec)?);
                 }
@@ -1884,6 +1940,37 @@ impl<'a> Plan<'a> {
             .flat_map(|m| &m.content.creative_tabs)
             .collect();
         sort_creative_tabs(&mut tabs)?;
+        let mut tabs: Vec<CreativeTab> = tabs.into_iter().cloned().collect();
+        let mut tab_warnings = Vec::new();
+        for tab in &mut tabs {
+            let owner = (sorted.iter())
+                .find(|m| m.content.creative_tabs.iter().any(|t| t.id == tab.id))
+                .map_or("", |m| m.id.as_str());
+            let error = |id: &str, components: &Option<Tag>| {
+                let timed =
+                    (items.iter()).any(|i| i.rename.to == id && i.shrink_after_ticks.is_some());
+                tab_stack_error(components.as_ref(), timed)
+            };
+            if let Some(e) = error(&tab.icon, &tab.icon_components) {
+                tab_warnings.push(format!(
+                    "mod {owner}: creative tab {}: icon {} shown without its components: {e}",
+                    tab.id, tab.icon
+                ));
+                tab.icon_components = None;
+            }
+            let mut index = 0;
+            tab.items.retain(|item| {
+                let e = error(&item.id, &item.components);
+                if let Some(e) = &e {
+                    tab_warnings.push(format!(
+                        "mod {owner}: creative tab {}: items[{index}] {} left out: {e}",
+                        tab.id, item.id
+                    ));
+                }
+                index += 1;
+                e.is_none()
+            });
+        }
         let effects = mob_effects(mods);
         let mut stew_effects = BTreeMap::new();
         if blocks
@@ -1925,12 +2012,14 @@ impl<'a> Plan<'a> {
             }
         }
         let lang = lang_names::for_mods(&sorted);
-        let (vanilla_contexts, warnings) = vanilla_contexts(base, &sorted, &facts, &range)?;
+        let (vanilla_contexts, mut warnings) = vanilla_contexts(base, &sorted, &facts, &range)?;
+        warnings.extend(tab_warnings);
         Ok(Plan {
             blocks,
             items,
             vanilla_items,
             effects,
+            potions: potions(mods),
             fluids: fluids(mods),
             entity_types: entity_types(mods),
             block_entity_types: block_entity_types
@@ -2287,6 +2376,9 @@ impl<'a> Plan<'a> {
                     let id = b.rename.id(default).ok_or("a default outside its block")?;
                     defaults.set(&b.decl.id, J::Num(id.into()));
                 }
+                let template = |b: &NewBlock| (b.decl.id.clone(), J::Str(b.decl.template.clone()));
+                let templates = self.blocks.iter().map(template).collect();
+                doc.set("templates", J::Obj(templates));
             }
             "gameplay-facts.json" => states(doc, "states", false, true)?,
             "creative-inventory.json" => self.creative_tabs(doc)?,
@@ -2534,6 +2626,10 @@ impl<'a> Plan<'a> {
                     let new_effects = self.effects.iter().map(|e| e.id.clone());
                     registries.push(("minecraft:mob_effect", new_effects.collect()));
                 }
+                if !self.potions.is_empty() {
+                    let new_potions = self.potions.iter().map(|p| p.id.clone());
+                    registries.push(("minecraft:potion", new_potions.collect()));
+                }
                 // Fluid tags go by these ids: a mod fluid's source, then its flowing form.
                 if !self.fluids.is_empty() {
                     let new_fluids = self
@@ -2596,6 +2692,10 @@ impl<'a> Plan<'a> {
                 }
                 if let Some(J::Arr(ids)) = doc.at("by_registry/minecraft:mob_effect/ids") {
                     ids.extend(new_effects());
+                }
+                // `potion_contents` in commands, and potion tags.
+                if let Some(J::Arr(ids)) = doc.at("by_registry/minecraft:potion/ids") {
+                    ids.extend(self.potions.iter().map(|p| J::Str(p.id.clone())));
                 }
                 // Fluid tag files and fluid arguments.
                 if let Some(J::Arr(ids)) = doc.at("by_registry/minecraft:fluid/ids") {
@@ -2741,17 +2841,21 @@ impl<'a> Plan<'a> {
     /// The creative inventory (`creative-inventory.json`): each mod tab after
     /// vanilla's, ten to a page (the top row's first
     /// five columns, then the bottom row's), with only the items the game has;
-    /// the mods' new items join the search tab under their English names.
+    /// keep the new items in registry order for the search fallback.
     fn creative_tabs(&self, doc: &mut J) -> Result<()> {
         let Some(J::Arr(tabs)) = doc.at("tabs") else {
             return Err("no tabs".into());
         };
         let stack = |id: &str| J::Str(format!("{{count:1,id:\"{id}\"}}"));
+        let stack_entry = |id: &str, components: Option<&Tag>| match components {
+            None => stack(id),
+            Some(components) => J::Str(format!(
+                "{{count:1,id:\"{id}\",components:{}}}",
+                horizon_world::snbt_text::to_snbt(components)
+            )),
+        };
         // Blocks' items are among `items` already.
         let new: Vec<&str> = self.items.iter().map(|i| i.rename.to.as_str()).collect();
-        let search = tabs
-            .iter()
-            .position(|t| matches!(t.get("type"), Some(J::Str(k)) if k == "SEARCH"));
         let known = |id: &str| new.contains(&id) || self.vanilla_items.contains(id);
         for (i, tab) in self.tabs.iter().enumerate() {
             let slot = i % 10;
@@ -2765,28 +2869,18 @@ impl<'a> Plan<'a> {
             row.set("column", J::Num((slot % 5).into()));
             row.set("page", J::Num((1 + i / 10).into()));
             row.set("title", J::Str(tab.title.clone()));
-            let icon = tab.icon_components.as_ref().map_or_else(
-                || stack(&tab.icon),
-                |components| {
-                    J::Str(format!(
-                        "{{count:1,id:\"{}\",components:{}}}",
-                        tab.icon,
-                        horizon_world::snbt_text::to_snbt(components)
-                    ))
-                },
-            );
-            row.set("icon", icon);
+            row.set("icon", stack_entry(&tab.icon, tab.icon_components.as_ref()));
             row.set("visible", J::Bool(true));
             let items = tab
                 .items
                 .iter()
-                .filter(|id| known(id))
-                .map(|id| stack(id))
+                .filter(|item| known(&item.id))
+                .map(|item| stack_entry(&item.id, item.components.as_ref()))
                 .collect();
             row.set("items", J::Arr(items));
             tabs.push(row);
         }
-        if let Some(search) = search {
+        if !new.is_empty() {
             let name = |id: &str| {
                 let (ns, path) = id.split_once(':').unwrap_or(("", id));
                 ["item", "block"]
@@ -2795,22 +2889,16 @@ impl<'a> Plan<'a> {
                     .cloned()
                     .unwrap_or_else(|| path.to_owned())
             };
-            let tab = &mut tabs[search];
-            for (key, add) in [
-                ("items", new.iter().map(|id| stack(id)).collect::<Vec<_>>()),
-                (
-                    "lines",
-                    new.iter()
-                        .map(|id| J::Arr(vec![J::Str(name(id))]))
+            // Keep these separate from vanilla's permission-indexed Search export.
+            // Only the built tabs tell us which items still need a bare stack.
+            doc.set(
+                "mod_items",
+                J::Arr(
+                    new.into_iter()
+                        .map(|id| J::Arr(vec![J::Str(id.to_owned()), J::Str(name(id))]))
                         .collect(),
                 ),
-                // shortcut: a mod item's tags aren't searched by (#tag) yet.
-                ("tags", new.iter().map(|_| J::Arr(Vec::new())).collect()),
-            ] {
-                if let Some(J::Arr(list)) = tab.get_mut(key) {
-                    list.extend(add);
-                }
-            }
+            );
         }
         Ok(())
     }
@@ -3629,6 +3717,7 @@ impl Overlay<'_> {
         if fs::symlink_metadata(&path).is_ok() {
             fs::remove_file(&path)?;
         }
+        // Synced once the whole root is built (`root_check::publish`).
         fs::write(path, bytes)?;
         self.written
             .lock()
@@ -3675,16 +3764,27 @@ fn link_file(
     if !symlink && hard_link(target, at).is_ok() {
         return Ok(());
     }
-    fs::copy(target, at).map(|_| ())
+    // The root's own bytes, not the base's: they too reach the disk before the root counts.
+    // Flushed through the writing handle, before a read-only file's permissions are copied.
+    let mut from = fs::File::open(target)?;
+    // Never through an existing name, which may be a link to the base's own file.
+    let mut copy = fs::File::create_new(at)?;
+    std::io::copy(&mut from, &mut copy)?;
+    copy.sync_all()?;
+    copy.set_permissions(from.metadata()?.permissions())
 }
 
+mod root_check;
 mod root_lifetime;
+pub use root_check::discard_if_named;
 use root_lifetime::prune_roots;
 
 pub use root_lifetime::{RootHold, retain_root};
 mod load_conditions;
+mod old_names;
 use load_conditions::{TagLayers, TagMerge, merge_tag, tag_list};
-pub use load_conditions::{build_with_conditions, resource_root_with_conditions};
+pub use load_conditions::{VANILLA_ENTRIES, build_with_conditions, resource_root_with_conditions};
+pub use old_names::with_new_names;
 
 /// The block and item ids and tags a content root has, for tag entries.
 struct Known {
@@ -4025,17 +4125,29 @@ pub fn resolved_resources(
     let mut changes = BTreeMap::new();
     for group in &loaded {
         let declarations = format!("data/{}/horizon/", group.source.id);
+        let owner: std::sync::Arc<str> = group.source.id.as_str().into();
         for layer in &group.layers {
             for name in layer.data.list("data/") {
                 if !name.starts_with(&declarations) {
+                    // The mods' files of a tag become one.
+                    let owner = match changes.get(&name).and_then(Resource::owner) {
+                        Some(others) if name.contains("/tags/") && others != &*owner => {
+                            format!("{others}, {owner}").into()
+                        }
+                        _ => owner.clone(),
+                    };
                     changes.insert(
                         name.clone(),
-                        Resource::file(layer.data.source().clone(), name),
+                        Resource::file(layer.data.source().clone(), name).owned_by(owner),
                     );
                 }
             }
         }
     }
+    horizon_mod_package::skipped_data::clear();
+    data_repair::drop_invalid(&mut changes);
+    old_names::update(&mut changes);
+    data_repair::drop_refused(&mut changes);
     let mut assets_base = base_source.clone();
     if prepared != base {
         // Held before the first read: a prune in another game can't retire it meanwhile.
@@ -4049,6 +4161,10 @@ pub fn resolved_resources(
             }
             let resource = Resource::file(generated_source.clone(), name.clone());
             if name.starts_with("data/") {
+                let resource = match changes.get(&name).and_then(Resource::owner) {
+                    Some(owner) => resource.owned_by(owner.into()),
+                    None => resource,
+                };
                 changes.insert(name, resource);
             } else if name.starts_with("assets/") {
                 generated_assets.insert(name, resource);
@@ -4141,6 +4257,7 @@ pub fn live_switch(content: &Content) -> std::result::Result<(), &'static str> {
     if !content.blocks.is_empty()
         || !content.items.is_empty()
         || !content.effects.is_empty()
+        || !content.potions.is_empty()
         || !content.fluids.is_empty()
         || !content.entity_types.is_empty()
         || !content.menu_types.is_empty()
@@ -4242,6 +4359,10 @@ fn stamp(
         types
             .into_iter()
             .map(|(id, ..)| format!("density type {id}")),
+    );
+    // As which creative tab stacks are shown does on the mods' component types.
+    parts.extend(
+        horizon_protocol::item::custom::entries().map(|(_, name)| format!("component {name}")),
     );
     let base = std::path::absolute(base)?;
     parts.push(

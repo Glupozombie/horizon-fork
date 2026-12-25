@@ -207,6 +207,7 @@ impl Launcher {
             native_done: None,
             native_error: None,
             native_failed_mods: Vec::new(),
+            native_unreadable: Vec::new(),
             native_worlds: None,
             pending_consent: None,
             consent_error: None,
@@ -293,6 +294,7 @@ impl Launcher {
             profile_heads: profile_heads::Heads::default(),
             auth_checked: None,
             sign_in_target: None,
+            sign_in_restart_failed: None,
             auth_busy: HashMap::new(),
             auth_next: 0,
             pending_recheck: None,
@@ -330,6 +332,7 @@ impl Launcher {
             prepare_job: None,
             download_seen: None,
             home_tab: home_tabs::HomeTab::from_env(),
+            mods_back_home: false,
             list_hover: None,
             list_menu: None,
             instance_mods: Default::default(),
@@ -701,9 +704,23 @@ impl Launcher {
                 servers_page::keep_running_through_update();
                 shut_down(cx)
             }
-            Ok(false) => self.self_update = SelfUpdate::Failed(backend::restart_with(for_minimum)),
-            Err(e) => self.self_update = SelfUpdate::Failed(e),
+            Ok(false) => {
+                let tx = self.tx.clone();
+                let failed = move |why| {
+                    let _ = tx.send(Msg::LauncherRestartFailed(why));
+                };
+                internet::restart(for_minimum, failed, cx)
+            }
+            Err(e) => self.launcher_restart_failed(e),
         }
+    }
+
+    /// Why the launcher couldn't restart: under Update, and under a sign-in that waits for it.
+    pub(crate) fn launcher_restart_failed(&mut self, why: String) {
+        if self.sign_in_needs_restart() {
+            self.sign_in_restart_failed = Some(why.clone());
+        }
+        self.self_update = SelfUpdate::Failed(why);
     }
 
     /// A launcher older than links.json's `min_launcher` installs its downloaded update and restarts

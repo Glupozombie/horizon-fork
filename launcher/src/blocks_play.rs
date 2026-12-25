@@ -425,7 +425,11 @@ impl Launcher {
         page = page.children(self.stale_list.clone().map(|text| notice(text, &t)));
         page.child(self.home_tabs(rows, cx))
             .children(self.held_notice(cx))
-            .children(self.client_error.clone().map(|error| notice(error, &t)))
+            .children(
+                self.client_error
+                    .clone()
+                    .map(|error| notice(tr(&error).into(), &t)),
+            )
     }
 
     /// Home's Stable Update failed, its one retry included: its offer is gone until the list is

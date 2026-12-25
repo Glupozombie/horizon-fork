@@ -42,8 +42,7 @@ pub(super) fn item_block_state_in(
     state: BlockStateId,
     stack: &ItemStack,
 ) -> BlockStateId {
-    let Some(Tag::Compound(saved)) =
-        stack.data().and_then(|d| d.other("minecraft:block_state"))
+    let Some(Tag::Compound(saved)) = stack.data().and_then(|d| d.other("minecraft:block_state"))
     else {
         return state;
     };
@@ -158,6 +157,7 @@ impl Game<'_> {
         if let (Some(name), Tag::Compound(map)) = (self.world.block_name(key), &mut tag) {
             map.insert("CustomName".into(), name.clone());
         }
+        Self::write_pending_loot(&self.world, key, block, &mut tag);
         if matches!(entity, BlockEntity::Mod(_)) {
             // The mod owns its serializer; the vanilla canonicalizer only knows
             // vanilla entity types and must not discard this instance's data.
@@ -332,6 +332,8 @@ impl Game<'_> {
     /// This direct spawn intentionally does not use the block_drops gamerule.
     pub(super) fn drop_creative_shulker(&mut self, pos: [i32; 3]) {
         let key = (pos[0], pos[1], pos[2]);
+        // `RandomizableContainerBlockEntity.isEmpty` rolls its loot table, for no player.
+        self.unpack_loot(crate::game::container_loot::LootTarget::Block(key), None);
         let filled = matches!(self.world.block_entities.get(&key), Some(BlockEntity::Chest(items))
             if items.iter().flatten().any(|s| s.count > 0));
         if !filled {
@@ -341,7 +343,12 @@ impl Game<'_> {
             return;
         };
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        let mut stack = ItemStack::new(&self.res.facts().get(state).item, 1);
+        let item = self.res.facts().get(state).item.clone();
+        // An item that places no shulker box cannot keep them: the break spills them.
+        if !crate::game::spill::places_shulker_box(self.res.items(), &item) {
+            return;
+        }
+        let mut stack = ItemStack::new(&item, 1);
         let patch = block_entity_item::collected_components(&saved);
         (stack.damage, stack.extra) = item_data::decode_components(Some(&Tag::Compound(patch)));
         if self
@@ -375,7 +382,7 @@ impl Game<'_> {
         let key = (pos[0], pos[1], pos[2]);
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let facts = self.res.facts().get(state);
-        if !super::storage::is_shulker_box(&facts.name) || stack.item != facts.item {
+        if !self.res.behaviours().is_shulker_box(state) || stack.item != facts.item {
             return;
         }
         let Some(lan) = self.lan.as_mut() else { return };
@@ -493,7 +500,7 @@ impl Game<'_> {
             .is_some_and(|host| host.hub.provenance_on())
             && !self.creative
             && stack.count == 1
-            && super::storage::is_shulker_box(name)
+            && self.res.behaviours().is_shulker_box(block)
         {
             block_entity_item::preserve_placed_contents(stack, entity.slots_mut());
         }
@@ -505,9 +512,7 @@ impl Game<'_> {
         {
             new.state_triggered = old.state_triggered;
         }
-        if matches!(entity, BlockEntity::Mod(_)) {
-            self.take_loot_table(key, &placed, &mut entity);
-        }
+        self.take_loot_table(key, &placed, &mut entity);
         self.load_block_name(key, &entity, &placed);
         self.world.set_block_entity_metadata(key, &placed);
         self.world.block_entities.insert(key, entity);
@@ -1131,9 +1136,10 @@ mod styled_name_model_tests {
                 .default_state("minecraft:chest")
                 .unwrap();
             game.world.set(2, 64, 2, chest_state).unwrap();
-            game.world
-                .block_entities
-                .insert((2, 64, 2), BlockEntity::for_block("minecraft:chest").unwrap());
+            game.world.block_entities.insert(
+                (2, 64, 2),
+                BlockEntity::for_block("minecraft:chest").unwrap(),
+            );
             // Initial save seals the chunk at 0 diamonds.
             let initial = game.collect_chunk_provenance([(0, 0)]).unwrap();
             game.publish_provenance_census(Pass::Save, &initial);
@@ -1180,7 +1186,8 @@ mod styled_name_model_tests {
             assert!(
                 alerts
                     .iter()
-                    .any(|a| matches!(a.kind, AlertKind::CountInflation) && a.item.as_ref() == "minecraft:diamond"),
+                    .any(|a| matches!(a.kind, AlertKind::CountInflation)
+                        && a.item.as_ref() == "minecraft:diamond"),
                 "genuine chunk diamond inflation must still alert: {alerts:?}"
             );
         });
@@ -1279,9 +1286,7 @@ mod styled_name_model_tests {
     #[test]
     #[ignore = "daily"]
     fn provenance_eager_save_defers_seal_until_write_persists_and_skips_failed_write() {
-        use horizon_client::save::{
-            Backend, BackendChunk, BackendContext, BackendRecord, SaveDir,
-        };
+        use horizon_client::save::{Backend, BackendChunk, BackendContext, BackendRecord, SaveDir};
         use horizon_core::provenance::{AlertKind, Loaded, Pass};
         use std::sync::{Condvar, Mutex};
 
@@ -1392,9 +1397,10 @@ mod styled_name_model_tests {
                 .default_state("minecraft:chest")
                 .unwrap();
             game.world.set(2, 64, 2, chest_state).unwrap();
-            game.world
-                .block_entities
-                .insert((2, 64, 2), BlockEntity::for_block("minecraft:chest").unwrap());
+            game.world.block_entities.insert(
+                (2, 64, 2),
+                BlockEntity::for_block("minecraft:chest").unwrap(),
+            );
 
             // Initial save seals the chunk at 48 diamonds.
             game.world
@@ -1424,6 +1430,8 @@ mod styled_name_model_tests {
                 alerts.is_empty(),
                 "queued (uncompleted) eager save must not seal lower total prematurely: {alerts:?}"
             );
+            // A load ends the seal and is the only one until the chunk leaves again.
+            game.publish_provenance_census(Pass::Unload, &initial_48);
 
             // Fail the disk write: the ledger must STILL not seal 24.
             backend.release_next(Err("simulated region write error".into()));
@@ -1444,6 +1452,10 @@ mod styled_name_model_tests {
             ));
             ok_save.set_provenance(true);
             game.save = ok_save;
+            // An eager save leaves the chunk alone for ten seconds; an autosave ends that wait.
+            game.world
+                .modified
+                .autosaved(&[], std::time::Instant::now());
             game.world.mark_dirty((0, 0));
             game.save_chunks_eagerly();
             ok_backend.wait_for_write_start(1);
@@ -1455,14 +1467,19 @@ mod styled_name_model_tests {
             let current_24 = game.collect_chunk_provenance([(0, 0)]).unwrap();
             game.publish_provenance_census(Pass::Load, &current_24);
             sink.alerts(&mut alerts);
-            assert!(alerts.is_empty(), "unexpected alerts after completed save: {alerts:?}");
+            assert!(
+                alerts.is_empty(),
+                "unexpected alerts after completed save: {alerts:?}"
+            );
+            game.publish_provenance_census(Pass::Unload, &current_24);
 
             game.publish_provenance_census(Pass::Load, &initial_48);
             sink.alerts(&mut alerts);
             assert!(
                 alerts
                     .iter()
-                    .any(|a| matches!(a.kind, AlertKind::CountInflation) && a.item.as_ref() == "minecraft:diamond"),
+                    .any(|a| matches!(a.kind, AlertKind::CountInflation)
+                        && a.item.as_ref() == "minecraft:diamond"),
                 "completed eager save must seal 24 so reloading 48 raises CountInflation: {alerts:?}"
             );
         });

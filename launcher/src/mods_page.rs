@@ -528,6 +528,13 @@ impl Mods {
         }
     }
 
+    /// Whether the results are the one project the search named (`#pvc-plus`), not a search's.
+    fn named(&self) -> bool {
+        self.submitted
+            .as_ref()
+            .is_some_and(|query| self.source().named(&query.text).is_some())
+    }
+
     fn new_query(&self) -> Query {
         let everything = self.everything && self.source() != SourceId::Horizon;
         match self.java_for(self.kind) {
@@ -779,10 +786,11 @@ impl Mods {
         let show_other_apis = self.can_filter_build()
             && self.kind == PackKind::Shader
             && !self.browse.filters.works_on;
+        let every = self.everything || show_other_apis || self.named();
         // Registry gaps stay visible while being checked and on failure: the player can
         // inspect the target and the other releases even when Install isn't available.
         // One that turned out not to fit leaves, unless the player lifts the filter.
-        shown(&self.results, self.everything || show_other_apis, |p| {
+        shown(&self.results, every, |p| {
             let ruled_out = self.browse.filters.works_on
                 && self
                     .about(p)
@@ -820,7 +828,10 @@ impl Mods {
             );
         }
         if self.java_for(p.kind).is_some() {
-            return Support::Works;
+            return match &p.blocked {
+                Some(why) => Support::No(why.clone()),
+                None => Support::Works,
+            };
         }
         let metadata = p.support();
         if p.kind == PackKind::Mod && p.source == SourceId::Horizon && metadata.installable() {
@@ -1282,6 +1293,7 @@ impl Launcher {
             return;
         };
         let (tx, search) = (m.tx.clone(), m.search);
+        let java = m.java_for(m.kind).filter(|_| m.named()).cloned();
         let discovery = Arc::downgrade(&m.discovery);
         let retained = (source == SourceId::Horizon)
             .then(|| m.shown.as_ref().map(|p| p.id.clone()))
@@ -1302,7 +1314,13 @@ impl Launcher {
                 .flatten();
             let result = browser::source(source)
                 .ok_or_else(|| trf("{source} isn't set up.", &[("source", source.label())]))
-                .and_then(|s| s.search_page(&query));
+                .and_then(|s| {
+                    let mut page = s.search_page(&query)?;
+                    if let Some(target) = &java {
+                        target.mark(&mut page.projects, |p| s.versions(p));
+                    }
+                    Ok(page)
+                });
             let ids: Vec<_> = match (&result, source) {
                 (Ok(page), SourceId::Horizon) if page.projects.is_empty() => {
                     // picked_project keeps the last card. Its previous worker expired
@@ -1485,7 +1503,7 @@ impl Launcher {
 
     /// Checks the Java mods among `found` that aren't checked yet, a few at a time, on threads:
     /// a cached check answers at once, else the jar is downloaded and read.
-    fn mods_check(&mut self, found: Vec<Project>) {
+    pub(super) fn mods_check(&mut self, found: Vec<Project>) {
         let m = &mut self.mods;
         if m.java.is_some() {
             return;
@@ -2199,6 +2217,38 @@ impl Launcher {
             self.mods_check_updates();
             self.mods_taken_down();
             self.mods.loaded = true;
+        }
+    }
+
+    /// Opens a project's page from Home's installed list; Back returns to Home's Installed mods tab.
+    pub(super) fn mods_open_from_home(&mut self, project: Project) {
+        self.mods_load();
+        self.mods_open_page(project, false);
+        self.go(Page::Mods);
+        self.mods_back_home = true;
+    }
+
+    /// Reopens a project after an error without losing the page from which it was reached.
+    pub(super) fn mods_reopen(&mut self, project: Project) {
+        let back_home = self.mods_back_home;
+        // One the installed list opened, whose source never answered, is looked up again.
+        let looked_up = self.mods.browse.looked_up();
+        self.mods_open_page(project, looked_up);
+        self.mods_back_home = back_home;
+    }
+
+    /// Whether Back from the open project page should return to Home.
+    pub(super) fn mods_back_to_home(&self) -> bool {
+        self.mods_back_home
+    }
+
+    /// Closes the project page and returns to the page that opened it.
+    pub(super) fn mods_close_project(&mut self) {
+        self.mods.browse.open = None;
+        if self.mods_back_home {
+            self.mods_back_home = false;
+            self.home_tab = home_tabs::HomeTab::Mods;
+            self.go(Page::Play);
         }
     }
 
@@ -2993,6 +3043,8 @@ impl Launcher {
                 tr("Searching…").into()
             } else if !m.results.is_empty() {
                 tr("Nothing found that runs in Horizon. Show everything lists the rest.").into()
+            } else if m.named() {
+                tr("Nothing found.").into()
             } else if let Some(target) = m.java_for(m.kind) {
                 trf(
                     "Nothing found for {target}.",
@@ -3538,6 +3590,27 @@ mod tests {
             mods.source = SourceId::Modrinth;
             assert!(!mods.can_filter_build());
             assert!(mods.shown().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn a_project_asked_for_by_name_stays_listed_when_it_doesnt_run(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut mods = Mods::new(cx);
+            mods.set_kind(PackKind::ResourcePack);
+            assert_eq!(mods.source(), SourceId::Modrinth);
+            let mut p = project(mods.kind, mods.source());
+            p.blocked = Some("Incompatible".into());
+            for (text, listed) in [("pvc-plus", false), ("#", false), ("#pvc-plus", true)] {
+                mods.text.set(text.into());
+                mods.start_search(false);
+                mods.results = vec![p.clone()];
+                assert_eq!(mods.shown().len(), usize::from(listed), "{text}");
+            }
+            assert!(!mods.support(&p).installable());
+            // Typing on doesn't change what the results came from.
+            mods.text.set("something else".into());
+            assert_eq!(mods.shown(), [0]);
         });
     }
 

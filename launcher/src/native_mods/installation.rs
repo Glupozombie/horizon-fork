@@ -245,11 +245,11 @@ mod tests {
     fn slow_tries_count_toward_the_limit() {
         let mut tries = 0;
         let moved = while_held(
-            Duration::from_millis(50),
+            Duration::from_secs(2),
             busy,
             || {
                 tries += 1;
-                std::thread::sleep(Duration::from_millis(30));
+                std::thread::sleep(Duration::from_millis(1200));
                 Err(io::ErrorKind::PermissionDenied.into())
             },
             |_| Ok(()),

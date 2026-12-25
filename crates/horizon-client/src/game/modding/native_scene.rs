@@ -307,8 +307,7 @@ impl PreparedSceneWorld {
                         chunk.sections[section].light.get(i)
                     }))
                 });
-                lights[horizon_client::chunk::index(x, y, z)] =
-                    packed_light(block.light);
+                lights[horizon_client::chunk::index(x, y, z)] = packed_light(block.light);
             }
             if let Some(seed) = block.entity
                 && seed.id.namespace() == "minecraft"
@@ -377,9 +376,10 @@ fn scene_block_entity_context<'a>(
         banner,
         skull,
         glyph,
-        glyphs: game.gui.atlas.font.epoch(),
+        glyphs: (game.gui.atlas.font.epoch(), horizon_client::lang::generation()),
         font: Some(&game.gui.atlas.font),
         dynamic_visible: None,
+            simple_from: 0,
     }
 }
 

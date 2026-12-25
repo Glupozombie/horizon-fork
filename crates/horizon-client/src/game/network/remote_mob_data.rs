@@ -413,7 +413,7 @@ pub(super) fn apply(
             // Mannequin.DATA_PROFILE (after Avatar's two): whose skin it
             // wears; update_remote_skins resolves it like a tab player's.
             (Species::Mannequin, 17, Value::Profile(profile)) => {
-                m.profile = Some(profile.clone());
+                m.profile = Some((**profile).clone());
             }
             // Mannequin.DATA_IMMOVABLE and DATA_DESCRIPTION (an empty one is hidden).
             (Species::Mannequin, 18, Value::Bool(immovable)) => m.extra.immovable = *immovable,
@@ -1274,8 +1274,8 @@ mod tests {
         server.extra.using_item = 32;
         let (meta, defaults) = meta_of(&server);
         assert!(
-            meta.iter().all(|(index, _, value)| *index != 8
-                || *value == Value::Byte(0)),
+            meta.iter()
+                .all(|(index, _, value)| *index != 8 || *value == Value::Byte(0)),
             "no living item use for a drinking witch: {meta:?}"
         );
         assert!(
@@ -1309,7 +1309,10 @@ mod tests {
             .collect();
         assert_eq!(clear, vec![(17, s::BOOLEAN, Value::Bool(false))]);
         let _ = super::apply(&mut client, &clear, &Builtin::default(), 99);
-        assert!(!witch::is_drinking(&client), "the drink ended on the client");
+        assert!(
+            !witch::is_drinking(&client),
+            "the drink ended on the client"
+        );
         assert_eq!(client.extra.using_item, 0);
     }
 
@@ -1867,7 +1870,7 @@ mod tests {
         };
         apply(
             &mut m,
-            &[(17, s::RESOLVABLE_PROFILE, Value::Profile(profile.clone()))],
+            &[(17, s::RESOLVABLE_PROFILE, Value::Profile(Box::new(profile.clone())))],
         );
         assert_eq!(m.profile, Some(profile));
     }

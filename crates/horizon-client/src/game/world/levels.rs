@@ -112,10 +112,7 @@ macro_rules! entity_count_view {
                 ("minecraft:lightning_bolt", $level.bolts.len()),
                 ("minecraft:evoker_fangs", $level.fangs.perf_count()),
                 // Multipart hitboxes are not independently admitted world entities.
-                (
-                    "minecraft:ender_dragon",
-                    usize::from($level.dragon.as_ref().is_some()),
-                ),
+                ("minecraft:ender_dragon", $level.dragon.iter().count()),
             ],
             mobs: &$level.mobs,
             projectiles: $projectiles,
@@ -160,7 +157,7 @@ pub(super) struct Parked {
     pub(super) portal_sections: horizon_client::portal_sections::PortalSections,
     /// `Portals::travel_sections` of this level.
     pub(super) travel_sections: horizon_client::portal_sections::PortalSections,
-    falling: horizon_client::join_seq::JoinList<FallingBlock, false>,
+    falling: horizon_client::join_seq::JoinList<Box<FallingBlock>, false>,
     paintings: horizon_client::join_seq::JoinList<horizon_client::entities::Painting>,
     item_frames: horizon_client::join_seq::JoinList<horizon_client::entities::ItemFrame>,
     armor_stands: horizon_client::join_seq::JoinList<horizon_client::entities::ArmorStand>,
@@ -594,6 +591,9 @@ pub(super) struct Levels {
     /// The mod ticket records `open_saved_portal_levels` read for the level it is opening, which
     /// takes them instead of reading the file again.
     startup_mod_tickets: Option<(Dim, Vec<horizon_core::nbt::Tag>)>,
+    /// The saves of the vanilla levels a reset dropped that were still in use then (`SaveDir::closed`): a reset
+    /// that was refused for them is refused again until they are closed.
+    pub(super) closing: Vec<(Dim, std::sync::Weak<()>)>,
     /// The levels mods opened while the server runs, and the requests waiting to be applied.
     pub(super) runtime: super::runtime_levels::RuntimeTable,
 }
@@ -914,7 +914,7 @@ impl Levels {
                 + l.others.len()
                 + l.bolts.len()
                 + l.fangs.list.len()
-                + usize::from(l.dragon.as_ref().is_some())
+                + l.dragon.iter().count()
                 + l.knots.len(),
         )
     }
@@ -1671,11 +1671,28 @@ impl Game<'_> {
         self.with_residency_tick(|game| game.tick_server_body(paused))
     }
 
+    /// `tick`, one level's entities and blocks, with what mods' blocks hear of the entities on them
+    /// (`Block.stepOn`, `fallOn`, a minecart's pass): told as it happens on a `server`, and the writes they ask
+    /// for made once `tick` is done. The server's own levels and every region's tick run in it.
+    pub(super) fn with_block_contacts<R>(
+        &mut self,
+        server: bool,
+        tick: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        // A tick that panicked on this thread (a region's, on a worker that goes on) leaves its contacts behind.
+        horizon_client::block_contact::truncate_pending(0);
+        let level = server.then_some(self.dim.id());
+        let result = horizon_client::block_contact::in_level(level, || tick(self));
+        // A region let go during its tick writes no more.
+        if self.region_abandoned() {
+            horizon_client::block_contact::truncate_pending(0);
+        }
+        self.drain_entity_inside();
+        result
+    }
+
     fn tick_server_body(&mut self, paused: bool) -> Result<()> {
-        // The server's legacy combat rule is latched once per tick: a window toggling the
-        // option mid-tick applies from the next one, so one hit keeps one rule.
-        self.legacy_combat
-            .set(horizon_hooks::server_rules::legacy_combat());
+        self.begin_game_tick();
         // `tickRateManager.tick()` once per server tick, before any level
         // (each `ServerLevel.tick` only reads `runsNormally`), and the native
         // `ServerTickStart` before that level work (NeoForge's
@@ -1769,6 +1786,10 @@ impl Game<'_> {
                 self.streaming.purge_unknown_tickets();
             }
             horizon_client::spans::time("update_world", || self.update_world());
+            if running == Some(false) {
+                // ServerChunkCache clears its lookup cache even when ticket expiry is frozen.
+                self.streaming.clear_full_column_cache();
+            }
             self.regions
                 .prof
                 .add(super::region_profile::Step::Stream, entering);
@@ -1780,21 +1801,20 @@ impl Game<'_> {
                 break;
             }
             let tick_span = horizon_client::spans::guard("level_tick");
-            result = horizon_client::block_contact::in_level(server.then_some(dim.id()), || {
+            result = self.with_block_contacts(server, |game| {
                 if paused {
-                    self.tick_lan(true);
+                    game.tick_lan(true);
                     Ok(())
                 } else if k == 0 {
-                    self.tick()
+                    game.tick()
                 } else {
-                    let running = running.unwrap_or_else(|| self.clock.world_runs());
+                    let running = running.unwrap_or_else(|| game.clock.world_runs());
                     // ClientLevel.tick: the sky flash fades in a frozen level too.
-                    self.tick_weather_effects();
-                    self.tick_world(running)
+                    game.tick_weather_effects();
+                    game.tick_world(running)
                 }
             });
             drop(tick_span);
-            self.drain_entity_inside();
             if result.is_err() {
                 break;
             }
@@ -1982,6 +2002,9 @@ impl Game<'_> {
         // ClientLevel.tick: the sky flash fades in a frozen level too.
         self.tick_weather_effects();
         let _ = span("player_autosaves", || self.finish_player_autosaves(false));
+        if self.finish_arrivals_save() {
+            self.save_portal_arrivals(false);
+        }
         // MinecraftServer.tickServer's countdown, then autoSave: three
         // hundred seconds of ticks at the rate the server runs at now.
         self.ticks_until_autosave -= 1;
@@ -2440,11 +2463,6 @@ impl Game<'_> {
             self.entity_attachments.remove(id);
         }
         self.enter_level(back)?;
-        // The level leaves memory after its save: its failed entity reads are
-        // forgotten with it, not carried into a later open of the level.
-        if let Some(parked) = self.levels.parked.get(&dim) {
-            parked.save.clear_failed_entity_reads();
-        }
         self.levels.parked.remove(&dim);
         if let Some(census) = census {
             self.publish_provenance_census(horizon_core::provenance::Pass::Unload, &census);
@@ -2524,16 +2542,10 @@ impl Game<'_> {
         }
     }
 
-    /// Forget every level's failed entity reads. Only once no save can
-    /// follow: a closing that precedes the final save (a failed or crashing
-    /// stop saves afterwards, in `finish_server_save`) must keep its marks
-    /// until that save has skipped the unread records, so this is not part
-    /// of `native_levels_closing`.
-    pub(in crate::game) fn clear_failed_entity_reads(&mut self) {
-        self.save.clear_failed_entity_reads();
-        for parked in self.levels.parked.values() {
-            parked.save.clear_failed_entity_reads();
-        }
+    /// The save folder of every open level.
+    pub(in crate::game) fn level_saves(&self) -> impl Iterator<Item = &SaveDir> {
+        let parked = self.levels.parked.values().map(|level| &*level.save);
+        parked.chain([&*self.save])
     }
 
     /// Save the levels mods asked for since the last tick, each as an autosave does but with its
@@ -3315,6 +3327,7 @@ mod tests {
         let (mut game, _alice, _bob) =
             commands::server_with_two_operators(dir.path(), &mut resources);
         vanilla::set_horizon_commands(true);
+        let _ = horizon_pregen_runner::register();
         game.ui.dispatcher = crate::game::chat::SessionDispatcher(Arc::new(
             vanilla::session_dispatcher(&game.level.rule_registry, &game.level.enabled_features),
         ));
@@ -4438,8 +4451,9 @@ mod tests {
         game.enter_level(Dim::Overworld).unwrap();
         // `close_idle_levels` closes a level left alone for 300 ticks
         // (`IDLE_TICKS`): the count is written out here, as the expectation it
-        // is for the test.
-        const LEFT_ALONE: i64 = 300;
+        // is for the test. The chunk's ticket from the last `setblock` holds the
+        // level for one tick before the count starts.
+        const LEFT_ALONE: i64 = 1 + 300;
         for tick in 0..LEFT_ALONE {
             game.tick_server(false).unwrap();
             if tick == LEFT_ALONE / 2 {
@@ -4455,7 +4469,7 @@ mod tests {
             }
         }
         let closed_at = game.world.game_time;
-        assert_eq!(closed_at, left + LEFT_ALONE, "a tick per idle tick");
+        assert_eq!(closed_at, left + LEFT_ALONE, "one pass per tick");
         let closing = &game.levels.parked[&extra];
         assert!(closing.closing, "the 300th idle pass queues the save");
         closing.save.flush().unwrap();
