@@ -1,43 +1,44 @@
 #!/usr/bin/env python3
 """Mod port readiness: what a mod needs against what the mod API has.
 
-A mod port is usually blocked by a hook, event or data-map the mod relies on
-that the Horizon mod API does not expose. Finding those one at a time, by
-reading the API and the mod, is slow and easy to get wrong. This tool answers
-the question up front: given the symbols a mod references, which of them the
-mod API already covers, and which are gaps.
+A mod port is usually blocked by a hook, event, host method or data-map the
+mod relies on that the Horizon mod API does not expose. Finding those one at a
+time, by reading the API and the mod, is slow and easy to get wrong. This tool
+answers the question up front: given the symbols a mod needs, which of them
+the mod API already covers, and which are gaps.
 
-The source of truth for "what the API has" is the hook catalog: the bodiless
-hook declarations in `crates/horizon-mod-vocab/src/hooks/*.rs`. Each hook is a
-method marked `#[hook(side = "...", contract = "...", neoforge = "...", ...)]`
-and may name its NeoForge, Fabric and Paper counterparts. The counterpart names
-are what a Java/Fabric/Paper mod would reference, so they are the match key.
-The catalog is read from source, not from a build, so the tool needs no Rust
-toolchain and stays in step with the declarations automatically.
+Three surfaces of the mod API are read from source, each a declarative
+catalog that needs no Rust build to read:
 
-A counterpart value of `none (...)` means the hook has no counterpart on that
-loader and is Horizon-only; it is not a match key. A mod that needs a hook with
-no counterpart cannot be expressed as a symbol reference, so it is reported by
-`--list` only.
+- **Hooks** (`crates/horizon-mod-vocab/src/hooks/*.rs`): each hook is a method
+  marked `#[hook(side = "...", contract = "...", neoforge = "...", ...)]` and
+  names its NeoForge, Fabric and Paper counterparts. The counterpart names are
+  what a Java/Fabric/Paper mod references, so they are the match key. A
+  counterpart value of `none (...)` is Horizon-only and is not a match key.
+- **Host methods** (`crates/horizon-mod-vocab/src/host/*.rs`): each method is
+  marked `#[access(...)]` inside a `pub trait <Area><Host>Host`. A mod reaches
+  them through `Host`, so the method name is the match key.
+- **Parts** (`scope` / `part` on hook attributes): a hook may target a Part of
+  a kind (`block`, `block_entity`, `item`, `menu`, `fluid`, `entity`). The
+  set of kinds that have Part methods is the Part coverage a mod can rely on.
+
+Hooks and host methods are what most ports are blocked on; a gap here means
+"the API has no hook/host method for this counterpart or name", not "the API
+has nothing for it" (data maps, registry keys and capabilities are separate
+surfaces this tool does not census).
 
 Usage:
     python tools/mod_port_readiness.py --list                       # full catalog
     python tools/mod_port_readiness.py --symbols needs.txt          # check a list
     python tools/mod_port_readiness.py --mod /path/to/mod/src       # scan a mod
-    python tools/mod_port_readiness.py --mod ... --json             # machine output
-    python tools/mod_port_readiness.py --symbols needs.txt --cover  # also list
-                                                    # the Horizon hook to use
+    python tools/mod_port_readiness.py --symbols needs.txt --cover  # also show
+                                                                   # the hook/method to use
 
-`--symbols` takes one symbol per line (a NeoForge/Fabric/Paper event or
-`Class.method`). `--mod` scans a directory of mod source for symbol references
-(Java/Kotlin/Rust) and checks every distinct reference it finds. A reference is
-matched exactly against a counterpart name; a bare class name also reports the
-counterpart methods that exist under it, so a porter can see what a class
-offers before choosing the method.
-
-This covers hooks and events, the surface most ports are blocked on. Data maps,
-registry keys, capabilities and Parts are separate surfaces; a gap here means
-"no hook carries this counterpart", not "the API has nothing for it".
+`--symbols` takes one symbol per line: a hook/event counterpart name, a host
+method name, or `Class.method`. `--mod` scans a directory of mod source for
+hook/event symbol references (Java/Kotlin/Rust) and checks every distinct
+reference it finds; host method names are snake_case, so check those with
+`--symbols` rather than the source scan.
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOKS_DIR = ROOT / "crates/horizon-mod-vocab/src/hooks"
+HOST_DIR = ROOT / "crates/horizon-mod-vocab/src/host"
+
+# --- hook parsing ------------------------------------------------------------
 
 # Match a `#[hook(` attribute and its balanced body up to the closing `)]`.
 # Attribute bodies may span several lines and contain nested parentheses in
@@ -62,6 +66,8 @@ _FN_RE = re.compile(r"\bfn\s+([a-z_][a-z0-9_]*)\s*\(")
 _COUNTERPART_RE = re.compile(r'\b(neoforge|fabric|paper)\s*=\s*"([^"]*)"')
 _SIDE_RE = re.compile(r'\bside\s*=\s*"([^"]*)"')
 _CONTRACT_RE = re.compile(r'\bcontract\s*=\s*"([^"]*)"')
+_SCOPE_RE = re.compile(r'\bscope\s*=\s*"([^"]*)"')
+_PART_RE = re.compile(r'\bpart\s*=\s*"([^"]*)"')
 
 # A "none (...)" counterpart is Horizon-only and is not a match key.
 _NONE_RE = re.compile(r"^none\s*\(")
@@ -72,6 +78,9 @@ _NONE_RE = re.compile(r"^none\s*\(")
 _LOADER_EVENT_NOISE = {
     "SubscribeEvent",
 }
+
+# The Part kinds a hook can target, in canonical order.
+PART_KINDS = ("block", "block_entity", "item", "menu", "fluid", "entity")
 
 
 @dataclass
@@ -84,6 +93,7 @@ class Hook:
     file: str
     line: int
     counterparts: list[str] = field(default_factory=list)  # neoforge/fabric/paper names
+    part_kind: str = ""  # scope/part PartKind, if any
 
 
 def _first_line(text: str, start: int) -> int:
@@ -96,7 +106,8 @@ def parse_hooks(source: str, file: str = "") -> list[Hook]:
 
     Returns one `Hook` per `#[hook(...)]` attribute, in source order. The hook's
     Rust name is the `fn` that follows the attribute. Counterpart values that are
-    `none (...)` are dropped: they name no match key.
+    `none (...)` are dropped: they name no match key. The Part kind, when the
+    hook carries `scope` or `part`, is recorded.
     """
     hooks: list[Hook] = []
     for match in _HOOK_ATTR_RE.finditer(source):
@@ -110,12 +121,20 @@ def parse_hooks(source: str, file: str = "") -> list[Hook]:
 
         side_match = _SIDE_RE.search(body)
         contract_match = _CONTRACT_RE.search(body)
+        scope_match = _SCOPE_RE.search(body)
+        part_match = _PART_RE.search(body)
         counterparts: list[str] = []
-        for kind, value in _COUNTERPART_RE.findall(body):
+        for _kind, value in _COUNTERPART_RE.findall(body):
             value = value.strip()
             if _NONE_RE.match(value):
                 continue
             counterparts.append(value)
+
+        part_kind = ""
+        if scope_match:
+            part_kind = scope_match.group(1)
+        elif part_match:
+            part_kind = part_match.group(1)
 
         hooks.append(
             Hook(
@@ -125,12 +144,13 @@ def parse_hooks(source: str, file: str = "") -> list[Hook]:
                 file=file,
                 line=_first_line(source, attr_start),
                 counterparts=counterparts,
+                part_kind=part_kind,
             )
         )
     return hooks
 
 
-def catalog(hooks_dir: Path | None = None) -> list[Hook]:
+def catalog_hooks(hooks_dir: Path | None = None) -> list[Hook]:
     """Read every hook declaration under the hooks directory."""
     hooks_dir = hooks_dir or HOOKS_DIR
     hooks: list[Hook] = []
@@ -140,7 +160,7 @@ def catalog(hooks_dir: Path | None = None) -> list[Hook]:
     return hooks
 
 
-def index(hooks: list[Hook]) -> dict[str, list[Hook]]:
+def index_hooks(hooks: list[Hook]) -> dict[str, list[Hook]]:
     """Map each counterpart name to the hooks that carry it."""
     index: dict[str, list[Hook]] = defaultdict(list)
     for hook in hooks:
@@ -149,12 +169,119 @@ def index(hooks: list[Hook]) -> dict[str, list[Hook]]:
     return index
 
 
+# --- host method parsing -----------------------------------------------------
+
+# A host method: `#[access(...)]` then `fn name(`. The access level names the
+# access the method needs; the trait above it names the area and host.
+_ACCESS_RE = re.compile(r"#\[access\(([^)]*)\)\]")
+_HOST_TRAIT_RE = re.compile(r"pub\s+trait\s+([A-Za-z_][A-Za-z0-9_]*)")
+# Trailing host/role suffixes stripped from a trait name to get the area.
+_HOST_SUFFIXES = ("ServerHost", "ClientHost", "BackendMut", "Backend",
+                  "DrawContext", "Host")
+
+
+@dataclass
+class HostMethod:
+    """One host method declaration: its name, area, host trait and access."""
+
+    name: str
+    trait: str
+    access: str
+    file: str
+    line: int
+
+    @property
+    def area(self) -> str:
+        """The area of this method: the trait name with its host suffix stripped."""
+        for suffix in _HOST_SUFFIXES:
+            if self.trait.endswith(suffix) and len(self.trait) > len(suffix):
+                base = self.trait[: -len(suffix)]
+                # PascalCase (or compound) -> snake_case.
+                return re.sub(r"(?<!^)(?=[A-Z])", "_", base).lower()
+        return re.sub(r"(?<!^)(?=[A-Z])", "_", self.trait).lower()
+
+
+def parse_host_methods(source: str, file: str = "") -> list[HostMethod]:
+    """Parse host method declarations from one host area file.
+
+    Each `#[access(...)]` decorates the `fn` that follows it (only whitespace
+    between), so the method is the first `fn name(` after each access attribute.
+    The trait in force is the last `pub trait` seen before that point.
+    """
+    # Positions of every `pub trait` declaration, to resolve the current trait.
+    trait_spans = [
+        (m.start(), m.group(1)) for m in _HOST_TRAIT_RE.finditer(source)
+    ]
+
+    methods: list[HostMethod] = []
+    for access_match in _ACCESS_RE.finditer(source):
+        # The `fn` the attribute decorates: the first one after the `)]`.
+        fn_match = _FN_RE.search(source, access_match.end())
+        if fn_match is None:
+            continue
+        # The access attribute decorates the next item (a `fn`), so the `fn`
+        # must come before any new item: a `pub trait` between them means the
+        # attribute decorates the trait, not a method. Other attributes stack
+        # on the same item and are fine.
+        window = source[access_match.end():fn_match.start()]
+        if _HOST_TRAIT_RE.search(window):
+            continue
+
+        # Resolve the trait in force: the last trait before this access attr.
+        trait = ""
+        for start, name in trait_spans:
+            if start < access_match.start():
+                trait = name
+            else:
+                break
+
+        methods.append(
+            HostMethod(
+                name=fn_match.group(1),
+                trait=trait,
+                access=access_match.group(1).strip(),
+                file=file,
+                line=_first_line(source, access_match.start()),
+            )
+        )
+    return methods
+
+
+def catalog_host(host_dir: Path | None = None) -> list[HostMethod]:
+    """Read every host method declaration under the host directory."""
+    host_dir = host_dir or HOST_DIR
+    methods: list[HostMethod] = []
+    for path in sorted(host_dir.glob("*.rs")):
+        source = path.read_text(encoding="utf-8")
+        methods.extend(parse_host_methods(source, file=str(path.relative_to(ROOT))))
+    return methods
+
+
+def index_host(methods: list[HostMethod]) -> dict[str, list[HostMethod]]:
+    """Map each host method name to the methods that carry it."""
+    index: dict[str, list[HostMethod]] = defaultdict(list)
+    for method in methods:
+        index[method.name].append(method)
+    return index
+
+
+# --- Parts coverage ----------------------------------------------------------
+
+
+def part_coverage(hooks: list[Hook]) -> dict[str, list[Hook]]:
+    """Map each Part kind to the hooks that target a Part of that kind."""
+    coverage: dict[str, list[Hook]] = defaultdict(list)
+    for hook in hooks:
+        if hook.part_kind in PART_KINDS:
+            coverage[hook.part_kind].append(hook)
+    return coverage
+
+
 # --- scanning a mod for the symbols it references ---------------------------
 
 # A symbol reference in mod source: a bare class or `Class.method`, written
-# with a dot or a `$` for inner classes, or a PascalCase / camelCase identifier
-# that looks like an API symbol. Java/Kotlin imports and Rust paths both reduce
-# to these. We deliberately scan broadly and let the matcher decide.
+# with a dot or a `$` for inner classes. Java/Kotlin imports and Rust paths
+# both reduce to these. We scan broadly and let the matcher decide.
 _SYMBOL_RE = re.compile(
     r"\b([A-Z][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\b"
 )
@@ -162,7 +289,7 @@ _SYMBOL_RE = re.compile(
 # Skip identifiers that are language/framework noise, not API symbols.
 _SKIP = {
     "None", "Some", "Ok", "Err", "Result", "Vec", "String", "Box", "Rc", "Arc",
-    "Self", "Self", "true", "false",
+    "Self", "true", "false",
 }
 
 
@@ -193,50 +320,62 @@ def scan_symbols(root: Path) -> set[str]:
 @dataclass
 class Verdict:
     symbol: str
-    status: str  # "available", "class-partial", "gap"
+    status: str  # "available", "class-partial", "gap", "n/a"
     hooks: list[Hook] = field(default_factory=list)
+    methods: list[HostMethod] = field(default_factory=list)
+    surface: str = "hook"  # "hook" or "host"
 
 
-def check(symbol: str, index: dict[str, list[Hook]]) -> Verdict:
-    """Classify one symbol against the catalog.
+def check(symbol: str, hook_index: dict[str, list[Hook]],
+          host_index: dict[str, list[HostMethod]]) -> Verdict:
+    """Classify one symbol against the hook and host catalogs.
 
-    - `available`: the exact counterpart name is carried by one or more hooks.
-    - `class-partial`: the symbol is a bare event class (`*Event`); no hook
-      carries it exactly, but hooks carry `Class.method` counterparts under it,
-      so the class is partially covered. The matching methods are listed.
-    - `gap`: a hook need with no counterpart match: either a `Class.method`
-      extension no hook carries, or a bare event class with no covered methods.
+    Hooks are matched first (a counterpart name or event class). A symbol that
+    is not a hook match is then tried as a host method name. Verdicts:
+
+    - `available`: the exact counterpart name is carried by a hook, or the name
+      is a host method.
+    - `class-partial`: a bare event class (`*Event`); no hook carries it exactly,
+      but hooks carry `Class.method` counterparts under it.
+    - `gap`: a hook need (a `Class.method` extension, or an event class with no
+      covered methods) with no counterpart, and not a host method.
     - `n/a`: a bare class that is not an event and has no methods under it in
-      the catalog. These are vanilla/loader types a mod references, not hooks,
-      so they are neither covered nor a gap.
+      the catalog, or a loader annotation: a vanilla/loader type, not a hook.
     """
     symbol = symbol.strip()
-    if symbol in index:
-        return Verdict(symbol, "available", index[symbol])
+    if symbol in hook_index:
+        return Verdict(symbol, "available", hooks=hook_index[symbol], surface="hook")
 
     has_method = "." in symbol
-    if not has_method and (not symbol.endswith("Event") or symbol in _LOADER_EVENT_NOISE):
-        # A bare, non-event class (or a loader annotation) is a type, not a hook need.
-        return Verdict(symbol, "n/a", [])
+    is_event = symbol.endswith("Event") and symbol not in _LOADER_EVENT_NOISE
+    if not has_method and not is_event:
+        # Not a hook need. Try as a host method name before giving up.
+        if symbol in host_index:
+            return Verdict(symbol, "available", methods=host_index[symbol], surface="host")
+        return Verdict(symbol, "n/a", surface="hook")
 
+    if symbol in host_index:
+        return Verdict(symbol, "available", methods=host_index[symbol], surface="host")
+
+    # A bare event class with no exact hook: look for `Class.method` counterparts.
     methods = [
         hook
-        for name, hooks in index.items()
+        for name, hooks in hook_index.items()
         if name.startswith(symbol + ".")
         for hook in hooks
     ]
     if methods:
-        # Unique by hook name; a hook can carry several counterparts.
         seen: dict[str, Hook] = {}
         for hook in methods:
             seen.setdefault(hook.name, hook)
-        return Verdict(symbol, "class-partial", list(seen.values()))
+        return Verdict(symbol, "class-partial", hooks=list(seen.values()))
 
-    return Verdict(symbol, "gap", [])
+    return Verdict(symbol, "gap", surface="hook")
 
 
-def check_all(symbols, index: dict[str, list[Hook]]) -> list[Verdict]:
-    return [check(symbol, index) for symbol in sorted(symbols)]
+def check_all(symbols, hook_index: dict[str, list[Hook]],
+              host_index: dict[str, list[HostMethod]]) -> list[Verdict]:
+    return [check(symbol, hook_index, host_index) for symbol in sorted(symbols)]
 
 
 # --- rendering ---------------------------------------------------------------
@@ -244,6 +383,10 @@ def check_all(symbols, index: dict[str, list[Hook]]) -> list[Verdict]:
 
 def _hook_ref(hook: Hook) -> str:
     return f"{hook.name} ({hook.side}/{hook.contract}) {hook.file}:{hook.line}"
+
+
+def _method_ref(method: HostMethod) -> str:
+    return f"{method.name} [{method.access}] {method.file}:{method.line} ({method.area})"
 
 
 def render(verdicts: list[Verdict], cover: bool) -> str:
@@ -261,10 +404,12 @@ def render(verdicts: list[Verdict], cover: bool) -> str:
     if available:
         lines.append("Available (the mod API covers these):")
         for v in available:
-            lines.append(f"  [ok]   {v.symbol}")
+            lines.append(f"  [ok]   {v.symbol}  ({v.surface})")
             if cover:
                 for hook in v.hooks:
                     lines.append(f"         {_hook_ref(hook)}")
+                for method in v.methods:
+                    lines.append(f"         {_method_ref(method)}")
         lines.append("")
 
     if partial:
@@ -290,16 +435,35 @@ def render(verdicts: list[Verdict], cover: bool) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def render_list(index: dict[str, list[Hook]]) -> str:
-    """Render the full catalog: every counterpart name and its hooks."""
+def render_list(hook_index: dict[str, list[Hook]],
+                host_index: dict[str, list[HostMethod]],
+                parts: dict[str, list[Hook]]) -> str:
+    """Render the full catalog: hooks, host methods and Part coverage."""
     lines: list[str] = []
-    lines.append(f"{len(index)} counterpart names across the hook catalog")
+    lines.append(f"hooks: {sum(len(v) for v in hook_index.values())} counterpart "
+                 f"names across the catalog")
+    lines.append(f"host:  {len(host_index)} host method names")
     lines.append("")
-    for name in sorted(index):
-        hooks = index[name]
+
+    lines.append("Part coverage (Part kinds with Part methods):")
+    for kind in PART_KINDS:
+        hooks = parts.get(kind, [])
+        lines.append(f"  {kind}: {len(hooks)} hook(s)")
+    lines.append("")
+
+    lines.append("Hook counterparts:")
+    for name in sorted(hook_index):
         lines.append(f"{name}")
-        for hook in hooks:
+        for hook in hook_index[name]:
             lines.append(f"    {_hook_ref(hook)}")
+    lines.append("")
+
+    lines.append("Host methods:")
+    for name in sorted(host_index):
+        lines.append(f"{name}")
+        for method in host_index[name]:
+            lines.append(f"    {_method_ref(method)}")
+
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -307,27 +471,32 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--list", action="store_true",
-                       help="print the full counterpart catalog")
+                       help="print the full catalog (hooks, host methods, parts)")
     group.add_argument("--symbols", metavar="FILE",
                        help="check a file of symbol names (one per line)")
     group.add_argument("--mod", metavar="DIR",
-                       help="scan a mod source tree for symbol references")
+                       help="scan a mod source tree for hook/event symbol references")
     parser.add_argument("--cover", action="store_true",
-                        help="list the Horizon hook to use for each match")
+                        help="list the Horizon hook or host method to use")
     parser.add_argument("--json", action="store_true",
                         help="emit machine-readable JSON")
     args = parser.parse_args(argv)
 
-    hooks = catalog()
-    idx = index(hooks)
+    hooks = catalog_hooks()
+    hook_index = index_hooks(hooks)
+    host_methods = catalog_host()
+    host_index = index_host(host_methods)
+    parts = part_coverage(hooks)
 
     if args.list:
-        text = render_list(idx)
         if args.json:
-            print(json.dumps({name: [h.__dict__ for h in hs] for name, hs in idx.items()},
-                             indent=2, sort_keys=True))
+            print(json.dumps({
+                "hooks": {name: [h.__dict__ for h in hs] for name, hs in hook_index.items()},
+                "host": {name: [m.__dict__ for m in ms] for name, ms in host_index.items()},
+                "parts": {kind: [h.__dict__ for h in hs] for kind, hs in parts.items()},
+            }, indent=2, sort_keys=True))
         else:
-            print(text, end="")
+            print(render_list(hook_index, host_index, parts), end="")
         return 0
 
     if args.symbols:
@@ -339,12 +508,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.mod:
         symbols = scan_symbols(Path(args.mod))
 
-    verdicts = check_all(symbols, idx)
+    verdicts = check_all(symbols, hook_index, host_index)
 
     if args.json:
         print(json.dumps(
-            [{"symbol": v.symbol, "status": v.status,
-              "hooks": [h.__dict__ for h in v.hooks]} for v in verdicts],
+            [{"symbol": v.symbol, "status": v.status, "surface": v.surface,
+              "hooks": [h.__dict__ for h in v.hooks],
+              "methods": [m.__dict__ for m in v.methods]} for v in verdicts],
             indent=2))
     else:
         print(render(verdicts, args.cover), end="")

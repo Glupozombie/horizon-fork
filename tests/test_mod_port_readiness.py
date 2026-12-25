@@ -1,14 +1,19 @@
-"""The mod port readiness tool: parse the hook catalog and match a mod's needs."""
+"""The mod port readiness tool: parse the hook/host/Parts catalogs and match."""
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.mod_port_readiness import (
+    PART_KINDS,
     check,
     check_all,
-    catalog,
-    index,
+    catalog_hooks,
+    catalog_host,
+    index_hooks,
+    index_host,
+    part_coverage,
     parse_hooks,
+    parse_host_methods,
     scan_symbols,
 )
 
@@ -19,6 +24,17 @@ def _hook(name, **attrs):
     """Build a one-hook declaration source from attribute pairs."""
     body = ", ".join(f'{k} = "{v}"' for k, v in attrs.items())
     return f"pub trait Hooks {{\n    #[hook({body})]\n    fn {name}();\n}}\n"
+
+
+def _host(trait, method, access="WorldOnly"):
+    """Build a one-method host area source."""
+    return (
+        f"pub trait {trait} {{\n"
+        f"    /// doc\n"
+        f"    #[access({access})]\n"
+        f"    fn {method}();\n"
+        f"}}\n"
+    )
 
 
 class ParseHooks(unittest.TestCase):
@@ -66,6 +82,12 @@ class ParseHooks(unittest.TestCase):
         self.assertEqual(hooks[0].counterparts,
                          ["BarEvent", "FabricBarEvent", "PaperBarEvent"])
 
+    def test_scope_records_the_part_kind(self):
+        source = _hook("b", side="server", contract="cancel",
+                       scope="block", neoforge="BEvent")
+        hooks = parse_hooks(source)
+        self.assertEqual(hooks[0].part_kind, "block")
+
     def test_two_hooks_in_one_file(self):
         source = (
             _hook("a", side="server", contract="listen", neoforge="AEvent")
@@ -75,39 +97,113 @@ class ParseHooks(unittest.TestCase):
         self.assertEqual([h.name for h in hooks], ["a", "b"])
 
 
+class ParseHostMethods(unittest.TestCase):
+    def test_reads_method_trait_access_and_area(self):
+        source = _host("ItemsServerHost", "max_stack_size", "Metadata")
+        methods = parse_host_methods(source, file="host/items.rs")
+        self.assertEqual(len(methods), 1)
+        method = methods[0]
+        self.assertEqual(method.name, "max_stack_size")
+        self.assertEqual(method.trait, "ItemsServerHost")
+        self.assertEqual(method.access, "Metadata")
+        self.assertEqual(method.area, "items")
+
+    def test_two_traits_and_their_methods(self):
+        source = (
+            _host("ItemsServerHost", "a")
+            + _host("ItemsClientHost", "b")
+        )
+        methods = parse_host_methods(source)
+        self.assertEqual([m.name for m in methods], ["a", "b"])
+        self.assertEqual(methods[0].trait, "ItemsServerHost")
+        self.assertEqual(methods[1].trait, "ItemsClientHost")
+
+    def test_access_decorates_the_next_fn_with_other_attrs_stacked(self):
+        # Attributes stack on the same item, so an access attribute still
+        # decorates the `fn` that follows even when another attribute is
+        # between them.
+        source = (
+            "pub trait T {\n"
+            "    #[access(WorldOnly)]\n"
+            "    #[some_other]\n"
+            "    fn a();\n"
+            "    #[access(WorldOnly)]\n"
+            "    fn b();\n"
+            "}\n"
+        )
+        methods = parse_host_methods(source)
+        self.assertEqual([m.name for m in methods], ["a", "b"])
+
+    def test_area_strips_compound_host_suffix(self):
+        source = _host("BlockEntitiesServerHost", "x")
+        method = parse_host_methods(source)[0]
+        self.assertEqual(method.area, "block_entities")
+
+
+class PartCoverage(unittest.TestCase):
+    def test_collects_part_kinds_from_scope(self):
+        hooks = parse_hooks(
+            _hook("a", side="server", contract="cancel", scope="block",
+                  neoforge="AEvent")
+            + _hook("b", side="server", contract="cancel", scope="item",
+                    neoforge="BEvent")
+            + _hook("c", side="server", contract="listen", neoforge="CEvent")
+        )
+        coverage = part_coverage(hooks)
+        self.assertIn("block", coverage)
+        self.assertIn("item", coverage)
+        self.assertNotIn("entity", coverage)
+
+    def test_coverage_has_every_part_kind_as_a_key_in_the_real_catalog(self):
+        coverage = part_coverage(catalog_hooks())
+        # Every canonical Part kind is a key (possibly empty).
+        for kind in PART_KINDS:
+            self.assertIn(kind, coverage)
+
+
 class Check(unittest.TestCase):
-    def _index(self, **hooks):
-        return index([h for h in hooks.values()])
+    def _indexes(self, hooks=(), methods=()):
+        return index_hooks(list(hooks)), index_host(list(methods))
 
     def test_exact_counterpart_is_available(self):
         hook = parse_hooks(_hook("animal_tame", side="server", contract="cancel",
                                  neoforge="AnimalTameEvent"))[0]
-        verdict = check("AnimalTameEvent", self._index(animal_tame=hook))
+        hi, _ = self._indexes(hooks=[hook])
+        verdict = check("AnimalTameEvent", hi, {})
         self.assertEqual(verdict.status, "available")
-        self.assertEqual([h.name for h in verdict.hooks], ["animal_tame"])
+        self.assertEqual(verdict.surface, "hook")
+
+    def test_host_method_name_is_available(self):
+        method = parse_host_methods(_host("ItemsHost", "max_stack_size"))[0]
+        _, hi = self._indexes(methods=[method])
+        verdict = check("max_stack_size", {}, hi)
+        self.assertEqual(verdict.status, "available")
+        self.assertEqual(verdict.surface, "host")
 
     def test_class_method_with_no_hook_is_a_gap(self):
-        verdict = check("LivingEntity.doHurt", self._index())
+        hi, hi2 = self._indexes()
+        verdict = check("LivingEntity.doHurt", hi, hi2)
         self.assertEqual(verdict.status, "gap")
 
     def test_bare_event_class_with_covered_methods_is_class_partial(self):
         hook = parse_hooks(_hook("use_item", side="both", contract="cancel",
                                  neoforge="LivingEntityUseItemEvent.Start"))[0]
-        verdict = check("LivingEntityUseItemEvent", self._index(use_item=hook))
+        hi, _ = self._indexes(hooks=[hook])
+        verdict = check("LivingEntityUseItemEvent", hi, {})
         self.assertEqual(verdict.status, "class-partial")
-        self.assertEqual([h.name for h in verdict.hooks], ["use_item"])
 
     def test_bare_event_class_with_no_methods_is_a_gap(self):
-        verdict = check("UnknownEvent", self._index())
-        self.assertEqual(verdict.status, "gap")
+        hi, hi2 = self._indexes()
+        self.assertEqual(check("UnknownEvent", hi, hi2).status, "gap")
 
     def test_bare_non_event_class_is_not_a_hook(self):
-        # A vanilla type a mod references is not a hook need, even if uncovered.
-        self.assertEqual(check("ItemStack", self._index()).status, "n/a")
-        self.assertEqual(check("LivingEntity", self._index()).status, "n/a")
+        hi, hi2 = self._indexes()
+        self.assertEqual(check("ItemStack", hi, hi2).status, "n/a")
+        self.assertEqual(check("LivingEntity", hi, hi2).status, "n/a")
 
     def test_loader_annotation_is_not_a_hook(self):
-        self.assertEqual(check("SubscribeEvent", self._index()).status, "n/a")
+        hi, hi2 = self._indexes()
+        self.assertEqual(check("SubscribeEvent", hi, hi2).status, "n/a")
 
 
 class ScanSymbols(unittest.TestCase):
@@ -124,31 +220,38 @@ class ScanSymbols(unittest.TestCase):
 
 
 class RealCatalog(unittest.TestCase):
-    """A smoke test against the shipped declarations, not a fixture."""
+    """Smoke tests against the shipped declarations, not fixtures."""
 
-    def test_catalog_parses_and_indexes(self):
-        hooks = catalog()
+    def test_hook_catalog_parses_and_indexes(self):
+        hooks = catalog_hooks()
         self.assertGreater(len(hooks), 900)
-        idx = index(hooks)
-        # A well-known NeoForge event is carried by a hook.
+        idx = index_hooks(hooks)
         self.assertIn("AnimalTameEvent", idx)
-        # Every indexed name carries at least one hook, and the catalog has a
-        # substantial set of counterpart names to match against.
         self.assertGreater(len(idx), 300)
         for name, hooks_for_name in idx.items():
             self.assertTrue(hooks_for_name, name)
-        # Some hooks are Horizon-only: they declare no loader counterpart, so
-        # they are in the catalog but carry no match key.
         self.assertTrue(any(not h.counterparts for h in hooks))
 
-    def test_known_symbol_is_available_and_unknown_is_gap(self):
-        idx = index(catalog())
-        self.assertEqual(check("AnimalTameEvent", idx).status, "available")
-        self.assertEqual(check("DefinitelyNotARealModEvent", idx).status, "gap")
+    def test_host_catalog_parses_and_indexes(self):
+        methods = catalog_host()
+        self.assertGreater(len(methods), 1000)
+        idx = index_host(methods)
+        self.assertIn("max_stack_size", idx)
+        self.assertIn("item_key", idx)
+        for name, methods_for_name in idx.items():
+            self.assertTrue(methods_for_name, name)
+
+    def test_known_symbols_and_gaps(self):
+        hi = index_hooks(catalog_hooks())
+        hhi = index_host(catalog_host())
+        self.assertEqual(check("AnimalTameEvent", hi, hhi).status, "available")
+        self.assertEqual(check("max_stack_size", hi, hhi).status, "available")
+        self.assertEqual(check("DefinitelyNotARealModEvent", hi, hhi).status, "gap")
 
     def test_check_all_is_sorted_and_stable(self):
-        idx = index(catalog())
-        verdicts = check_all({"AnimalTameEvent", "ZedEvent"}, idx)
+        hi = index_hooks(catalog_hooks())
+        hhi = index_host(catalog_host())
+        verdicts = check_all({"AnimalTameEvent", "ZedEvent"}, hi, hhi)
         self.assertEqual([v.symbol for v in verdicts],
                          ["AnimalTameEvent", "ZedEvent"])
 
