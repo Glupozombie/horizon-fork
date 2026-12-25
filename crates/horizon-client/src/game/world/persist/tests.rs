@@ -1311,8 +1311,132 @@ fn a_discarded_failure_after_a_limbo_merge_does_not_skip_the_save() {
         |(x, z)| save.try_load_entities(x, z),
         |_| false,
     );
-    assert!(failed.is_empty());
+    assert!(failed.unread.is_empty());
     discard_failed_read(&save, &save.root.join("entities/r.0.0.mca"));
     save.save_entities_fenced(batch, true, None).unwrap();
     assert_eq!(open().try_load_entities(0, 0).unwrap(), [raw, cow]);
+}
+
+#[test]
+fn failed_destination_write_keeps_an_unrelated_tree_in_the_unloaded_source() {
+    use horizon_client::save::{LevelShape, SaveDir};
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let save = open();
+    let source = (0, 0);
+    let destination = (32, 0);
+    let item = Tag::compound([
+        ("id", Tag::String("minecraft:item".into())),
+        ("UUID", Tag::IntArray(vec![1, 2, 3, 4])),
+    ]);
+    let cow = Tag::compound([
+        ("id", Tag::String("minecraft:cow".into())),
+        ("UUID", Tag::IntArray(vec![5, 6, 7, 8])),
+    ]);
+    save.save_entities(vec![(source, vec![item.clone()])])
+        .unwrap();
+    let mut batch = vec![
+        (source, vec![cow.clone()]),
+        (destination, vec![item.clone()]),
+    ];
+    let failed = stored_tree::merge(
+        &mut batch,
+        &HashSet::from([source]),
+        &HashSet::from([destination]),
+        |(x, z)| save.try_load_entities(x, z),
+        |_| false,
+    );
+    assert!(failed.unread.is_empty());
+    std::fs::create_dir(save.root.join("entities/r.1.0.mca")).unwrap();
+    assert!(save.save_entities_fenced(batch, true, None).is_err());
+    assert_eq!(open().try_load_entities(0, 0).unwrap(), [item, cow]);
+}
+
+#[test]
+fn moved_item_survives_interrupted_cleanup_and_is_saved_once_on_success() {
+    use horizon_client::save::{LevelShape, SaveDir};
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let source = (0, 0);
+    let destination = (32, 0);
+    let item = Tag::compound([
+        ("id", Tag::String("minecraft:item".into())),
+        ("UUID", Tag::IntArray(vec![1, 2, 3, 4])),
+        (
+            "Item",
+            Tag::compound([
+                ("id", Tag::String("minecraft:diamond".into())),
+                ("count", Tag::Int(1)),
+            ]),
+        ),
+    ]);
+    let cow = Tag::compound([("id", Tag::String("minecraft:cow".into()))]);
+    let save = open();
+    save.save_entities(vec![(source, vec![item.clone()])])
+        .unwrap();
+    let mut batch = vec![
+        (source, vec![cow.clone()]),
+        (destination, vec![item.clone()]),
+    ];
+    let plan = stored_tree::merge(
+        &mut batch,
+        &HashSet::from([source]),
+        &HashSet::from([destination]),
+        |(x, z)| save.try_load_entities(x, z),
+        |_| false,
+    );
+    save.save_entities(batch).unwrap();
+    save.flush_durable().unwrap();
+    drop(save);
+    // Reopen at the boundary between the two commits. An abandoned region
+    // must not report success or erase the source when cleanup is fenced.
+    let save = open();
+    let abandoned = std::sync::atomic::AtomicBool::new(true);
+    assert!(stored_tree::finish(&save, plan.cleanup.clone(), Some(&abandoned)).is_err());
+    assert_eq!(
+        open().try_load_entities(0, 0).unwrap(),
+        [item.clone(), cow.clone()]
+    );
+    assert_eq!(
+        open().try_load_entities(32, 0).unwrap(),
+        std::slice::from_ref(&item)
+    );
+    let census = stored_tree::finish(&save, plan.cleanup, None).unwrap();
+    assert_eq!(census, [(source, vec![cow.clone()])]);
+    assert_eq!(open().try_load_entities(0, 0).unwrap(), [cow]);
+    assert_eq!(open().try_load_entities(32, 0).unwrap(), [item]);
+}
+
+#[test]
+#[ignore = "daily"]
+fn interrupted_stop_admits_the_first_item_copy_in_either_load_order() {
+    for order in [[0, 32], [32, 0]] {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            for cx in order {
+                let key = (cx, 0);
+                let x = f64::from(cx * 16) + 4.5;
+                let tag = Tag::compound([
+                    ("id", Tag::String("minecraft:item".into())),
+                    ("UUID", Tag::IntArray(vec![1, 2, 3, 4])),
+                    (
+                        "Pos",
+                        Tag::List([x, 65.5, 4.5].map(|n| Tag::Double(n.to_bits())).into()),
+                    ),
+                    (
+                        "Item",
+                        Tag::compound([
+                            ("id", Tag::String("minecraft:diamond".into())),
+                            ("count", Tag::Int(1)),
+                        ]),
+                    ),
+                ]);
+                game.world.chunks.insert(key, Arc::new(Chunk::empty(cx, 0)));
+                game.world.queue_entity_nbt(key, vec![tag]);
+                game.spawn_loaded_entities();
+            }
+            game.unique_entity_uuids();
+            assert_eq!(game.dropped.len(), 1);
+            assert_eq!(game.dropped[0].position.x, f64::from(order[0] * 16) + 4.5);
+        });
+    }
 }

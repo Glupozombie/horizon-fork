@@ -7,6 +7,12 @@ use std::collections::{HashMap, HashSet};
 
 type Uuids = FxHashSet<[i32; 4]>;
 
+#[derive(Default)]
+pub(super) struct Merge {
+    pub unread: Vec<ChunkKey>,
+    pub cleanup: HashMap<ChunkKey, Uuids>,
+}
+
 /// Merge stored trees into the selected columns. Match held columns against their
 /// own live trees and unloaded columns against the batch. Drop and return unreadable keys.
 ///
@@ -18,7 +24,7 @@ pub(super) fn merge(
     held: &HashSet<ChunkKey>,
     mut read: impl FnMut(ChunkKey) -> Result<Vec<Tag>>,
     skipped: impl Fn(ChunkKey) -> bool,
-) -> Vec<ChunkKey> {
+) -> Merge {
     let mut stored: HashMap<ChunkKey, Vec<Tag>> = HashMap::new();
     let mut unread = Vec::new();
     for &(key, _) in chunks.iter().filter(|(key, _)| merge_keys.contains(key)) {
@@ -38,8 +44,12 @@ pub(super) fn merge(
         }
     }
     chunks.retain(|(key, _)| !unread.contains(key));
+    let mut result = Merge {
+        unread,
+        ..Default::default()
+    };
     if stored.is_empty() {
-        return unread;
+        return result;
     }
     let mut written = Uuids::default();
     if stored.keys().any(|key| !held.contains(key)) {
@@ -54,21 +64,46 @@ pub(super) fn merge(
     }
     for (key, tags) in chunks {
         if let Some(record) = stored.remove(key) {
-            // A write to another region file can fail independently.
-            let mut merged = if held.contains(key) {
-                let mut local = Uuids::default();
-                for tag in tags.iter() {
-                    collect_tag_uuids(tag, &mut local);
+            // Only a local replacement commits with this record. Keep the rest
+            // until the other columns succeed, even for a rider that moved away.
+            let mut local = Uuids::default();
+            for tag in tags.iter() {
+                collect_tag_uuids(tag, &mut local);
+            }
+            let mut merged = without(record, &local);
+            if !held.contains(key) {
+                let mut moved = Uuids::default();
+                for tree in &merged {
+                    collect_tag_uuids(tree, &mut moved);
                 }
-                without(record, &local)
-            } else {
-                without(record, &written)
-            };
+                moved.retain(|id| written.contains(id));
+                if !moved.is_empty() {
+                    result.cleanup.insert(*key, moved);
+                }
+            }
             merged.append(tags);
             *tags = merged;
         }
     }
-    unread
+    result
+}
+
+/// Re-read only the source columns of moves after the batch has drained.
+/// A refusal or a failed sync leaves the fallback in place.
+pub(super) fn finish(
+    save: &horizon_client::save::SaveDir,
+    cleanup: HashMap<ChunkKey, Uuids>,
+    fence: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<(ChunkKey, Vec<Tag>)>> {
+    save.flush_durable()?;
+    let mut cleaned = Vec::with_capacity(cleanup.len());
+    for (key, moved) in cleanup {
+        let record = save.try_load_entities(key.0, key.1)?;
+        cleaned.push((key, without(record, &moved)));
+    }
+    save.save_entities_fenced(cleaned.clone(), true, fence)?;
+    save.flush_durable()?;
+    Ok(cleaned)
 }
 
 /// The `stored` entities that are none of `elsewhere`. Copies of one that is not stay as they are: a load takes the
@@ -88,11 +123,7 @@ fn without(stored: Vec<Tag>, elsewhere: &Uuids) -> Vec<Tag> {
 }
 
 /// What is left of `tree` with its root, if that stays. The riders of those who do not are added to `got_off`.
-fn rest_of(
-    mut tree: Tag,
-    elsewhere: &Uuids,
-    got_off: &mut Vec<Tag>,
-) -> Option<Tag> {
+fn rest_of(mut tree: Tag, elsewhere: &Uuids, got_off: &mut Vec<Tag>) -> Option<Tag> {
     let kept = entity_nbt::uuid(&tree).is_none_or(|uuid| !elsewhere.contains(&uuid));
     if let Tag::Compound(c) = &mut tree
         && let Some(Tag::List(riders)) = c.get_mut(&"Passengers".into())
@@ -214,7 +245,7 @@ mod tests {
         } else {
             (HashSet::from([A, B]), HashSet::new())
         };
-        merge(
+        let result = merge(
             &mut chunks,
             &unheld,
             &held,
@@ -227,6 +258,10 @@ mod tests {
             |key| broken == Some(key),
         );
         disk.extend(chunks.into_iter().filter(|(key, _)| broken != Some(*key)));
+        for (key, moved) in result.cleanup {
+            let record = disk.remove(&key).unwrap();
+            disk.insert(key, without(record, &moved));
+        }
         disk
     }
 
@@ -242,7 +277,8 @@ mod tests {
             |key| Ok(if key == A { vec![cow.clone()] } else { vec![] }),
             |_| false,
         );
-        assert!(failed.is_empty());
+        assert!(failed.unread.is_empty());
+        assert!(failed.cleanup.is_empty());
         assert_eq!(chunks[0], (A, vec![cow, horse]));
     }
 
