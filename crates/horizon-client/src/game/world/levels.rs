@@ -249,6 +249,11 @@ impl Parked {
     pub(super) fn trim_room(&mut self) {
         let level = self;
         trim_entity_lists!(level, projectiles);
+        level.block_ticks.trim();
+        level.world.block_entities.trim();
+        level.random_tick_sections.trim();
+        level.portal_sections.trim();
+        level.travel_sections.trim();
     }
     resident_owners!(
         define_resident_access,

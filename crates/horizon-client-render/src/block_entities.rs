@@ -1668,6 +1668,13 @@ impl BlockEntities {
         }
         self.retire_taken(gone);
     }
+    /// [`Self::shrink_to_fit`] once the tables hold room far above the block entities here.
+    pub fn trim(&mut self) {
+        let entry = size_of::<(Pos, BlockEntity)>();
+        if horizon_core::room::spare(self.map.capacity(), self.map.len(), entry) {
+            self.shrink_to_fit();
+        }
+    }
     /// Gives back the room the tables kept from a larger view.
     pub fn shrink_to_fit(&mut self) {
         self.map.shrink_to_fit();

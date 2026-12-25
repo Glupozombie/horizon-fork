@@ -467,6 +467,19 @@ impl LevelTicks {
         self.chunks.shrink_to_fit();
         self.dirty_chunks.shrink_to_fit();
     }
+    /// Gives back room far above what the chunks and ticks here now call for.
+    pub fn trim(&mut self) {
+        crate::room::map(&mut self.chunks);
+        crate::room::set(&mut self.dirty_chunks);
+        let need = self.polled_chunks.len();
+        crate::room::vec(&mut self.polled_chunks, need);
+        let need = self.polled_arena.len();
+        crate::room::vec(&mut self.polled_arena, need);
+        crate::room::deque(&mut self.to_run);
+        let need = self.already_run.len();
+        crate::room::vec(&mut self.already_run, need);
+        crate::room::set(&mut self.to_run_set);
+    }
     /// LevelTicks.removeContainer: ticks of the chunk already collected for this pass still run.
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<ChunkTicks> {
         let key = pos.pack();

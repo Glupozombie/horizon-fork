@@ -1122,6 +1122,11 @@ impl Game<'_> {
     /// need ([`horizon_core::room`]); anything in ordinary use keeps its room.
     fn trim_room(&mut self) {
         levels::trim_entity_lists!(self, creatures.projectiles);
+        self.block_ticks.trim();
+        self.world.block_entities.trim();
+        self.random_tick_sections.trim();
+        self.portals.sections.trim();
+        self.portals.travel_sections.trim();
         for level in self.levels.parked.values_mut() {
             level.trim_room();
         }
