@@ -1130,6 +1130,8 @@ impl Game<'_> {
         for level in self.levels.parked.values_mut() {
             level.trim_room();
         }
+        self.creatures.trim_scratch(self.mobs.len());
+        self.particles.trim();
         self.resident_entities.table.get_mut().trim();
     }
     /// Run `f` inside a local player block-edit scope so writes record `World::immediate_sections`.
