@@ -67,13 +67,83 @@ _HOOK_ATTR_RE = re.compile(r"#\[hook\((.*?)\)\]", re.DOTALL)
 _FN_RE = re.compile(r"\bfn\s+([a-z_][a-z0-9_]*)\s*\(")
 # A counterpart field: `neoforge = "..."`, `fabric = "..."`, `paper = "..."`.
 _COUNTERPART_RE = re.compile(r'\b(neoforge|fabric|paper)\s*=\s*"([^"]*)"')
+# Array-valued counterparts, e.g.
+#   fabric = ["ServerTickEvents.START_SERVER_TICK", "ServerTickEvents.END_SERVER_TICK"]
+_COUNTERPART_ARRAY_RE = re.compile(r'\b(neoforge|fabric|paper)\s*=\s*\[(.*?)\]', re.DOTALL)
+_COUNTERPART_ITEM_RE = re.compile(r'"([^"]*)"')
+
+
+def _split_outside_parens(value: str) -> list[str]:
+    """Split `value` on commas that are not inside parentheses.
+
+    Commas inside a parenthetical are part of explanatory prose, not name
+    separators: `EntityChangeBlockEvent (for a player A, for a mob B, first)`
+    is one name, not three.
+    """
+    pieces: list[str] = []
+    depth = 0
+    start = 0
+    for index, char in enumerate(value):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            pieces.append(value[start:index])
+            start = index + 1
+    pieces.append(value[start:])
+    return pieces
+
+
+def _strip_trailing_paren(piece: str) -> str:
+    """Drop a trailing `(...)` group from a name piece.
+
+    A match key is what a mod references — `Class.method` or `EventName`, never
+    `Class.method(args)`. A trailing parenthetical in a counterpart is explanatory
+    prose (`PlayerEvent.Clone (not cancellable)`) or a signature annotation
+    (`IItemExtension.getCraftingRemainder(ItemStack)`); strip it so the key
+    matches the symbol a mod would name.
+    """
+    return re.sub(r"\s*\([^()]*\)\s*$", "", piece).strip()
+
+
+def _expand_counterparts(body: str) -> list[str]:
+    """All match-key names carried by a `#[hook(...)]` body.
+
+    Each side (`neoforge`/`fabric`/`paper`) may be a scalar string
+    (`neoforge = "Name"`), a comma-separated list (`neoforge = "A, B"`), or an
+    array (`neoforge = ["A", "B"]`). Every element is a match key; a value
+    that is `none (...)` names no counterpart and is dropped whole, before any
+    splitting (the `none (...)` text is explanatory prose and must not be
+    split into spurious names). Commas separate names only outside parentheses,
+    and a trailing `(...)` on a name is explanatory, not part of the name.
+    Names are trimmed; empty pieces are dropped.
+    """
+    raw: list[str] = []
+    # Array form: pull each quoted element.
+    for _kind, inner in _COUNTERPART_ARRAY_RE.findall(body):
+        raw.extend(_COUNTERPART_ITEM_RE.findall(inner))
+    # Scalar (and comma-list) form: the value may itself be comma-separated.
+    for _kind, value in _COUNTERPART_RE.findall(body):
+        raw.append(value)
+
+    names: list[str] = []
+    for value in raw:
+        value = value.strip()
+        if _NONE_RE.match(value):
+            continue
+        for piece in _split_outside_parens(value):
+            piece = _strip_trailing_paren(piece)
+            if piece:
+                names.append(piece)
+    return names
 _SIDE_RE = re.compile(r'\bside\s*=\s*"([^"]*)"')
 _CONTRACT_RE = re.compile(r'\bcontract\s*=\s*"([^"]*)"')
 _SCOPE_RE = re.compile(r'\bscope\s*=\s*"([^"]*)"')
 _PART_RE = re.compile(r'\bpart\s*=\s*"([^"]*)"')
 
 # A "none (...)" counterpart is Horizon-only and is not a match key.
-_NONE_RE = re.compile(r"^none\s*\(")
+_NONE_RE = re.compile(r"^none\b")
 
 # Loader/bus names that end in "Event" but are not game events a mod listens to
 # (NeoForge/Forge bus annotations, Fabric entry points). Excluded from the bare
@@ -126,12 +196,7 @@ def parse_hooks(source: str, file: str = "") -> list[Hook]:
         contract_match = _CONTRACT_RE.search(body)
         scope_match = _SCOPE_RE.search(body)
         part_match = _PART_RE.search(body)
-        counterparts: list[str] = []
-        for _kind, value in _COUNTERPART_RE.findall(body):
-            value = value.strip()
-            if _NONE_RE.match(value):
-                continue
-            counterparts.append(value)
+        counterparts = _expand_counterparts(body)
 
         part_kind = ""
         if scope_match:
@@ -296,9 +361,16 @@ _SKIP = {
 }
 
 
-def scan_symbols(root: Path) -> set[str]:
-    """Collect distinct API-looking symbol references under a mod source tree."""
+def scan_symbols(root: Path) -> tuple[set[str], list[str]]:
+    """Collect distinct API-looking symbol references under a mod source tree.
+
+    Returns `(symbols, skipped)`: `skipped` lists files that exist and look
+    scannable but could not be read (e.g. a permission error), so a caller can
+    tell a complete scan from an incomplete one. The scanner never raises on a
+    single unreadable file; it reports it instead of silently dropping it.
+    """
     symbols: set[str] = set()
+    skipped: list[str] = []
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
@@ -307,6 +379,7 @@ def scan_symbols(root: Path) -> set[str]:
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
+            skipped.append(str(path))
             continue
         for match in _SYMBOL_RE.finditer(text):
             symbol = match.group(1)
@@ -314,7 +387,7 @@ def scan_symbols(root: Path) -> set[str]:
             if head in _SKIP or len(symbol) < 3:
                 continue
             symbols.add(symbol)
-    return symbols
+    return symbols, skipped
 
 
 # A class reference in a jar's constant pool: a fully-qualified name with `/`
@@ -536,7 +609,8 @@ def render(verdicts: list[Verdict], cover: bool,
 
 def render_list(hook_index: dict[str, list[Hook]],
                 host_index: dict[str, list[HostMethod]],
-                parts: dict[str, list[Hook]]) -> str:
+                parts: dict[str, list[Hook]],
+                hooks: list[Hook]) -> str:
     """Render the full catalog: hooks, host methods and Part coverage."""
     lines: list[str] = []
     lines.append(f"hooks: {sum(len(v) for v in hook_index.values())} counterpart "
@@ -546,8 +620,8 @@ def render_list(hook_index: dict[str, list[Hook]],
 
     lines.append("Part coverage (Part kinds with Part methods):")
     for kind in PART_KINDS:
-        hooks = parts.get(kind, [])
-        lines.append(f"  {kind}: {len(hooks)} hook(s)")
+        kind_hooks = parts.get(kind, [])
+        lines.append(f"  {kind}: {len(kind_hooks)} hook(s)")
     lines.append("")
 
     lines.append("Hook counterparts:")
@@ -555,6 +629,15 @@ def render_list(hook_index: dict[str, list[Hook]],
         lines.append(f"{name}")
         for hook in hook_index[name]:
             lines.append(f"    {_hook_ref(hook)}")
+    lines.append("")
+
+    # Horizon-only hooks carry no loader counterpart, so they are not match
+    # keys; list them so a porter can still discover them as part of the API.
+    no_counterpart = [hook for hook in hooks if not hook.counterparts]
+    lines.append(f"Horizon-only hooks (no counterpart, not match keys):"
+                 f" {len(no_counterpart)}")
+    for hook in sorted(no_counterpart, key=lambda h: h.name):
+        lines.append(f"    {_hook_ref(hook)}")
     lines.append("")
 
     lines.append("Host methods:")
@@ -590,14 +673,16 @@ def main(argv: list[str] | None = None) -> int:
     parts = part_coverage(hooks)
 
     if args.list:
+        no_counterpart = [hook for hook in hooks if not hook.counterparts]
         if args.json:
             print(json.dumps({
                 "hooks": {name: [h.__dict__ for h in hs] for name, hs in hook_index.items()},
+                "hooks_no_counterpart": [h.__dict__ for h in no_counterpart],
                 "host": {name: [m.__dict__ for m in ms] for name, ms in host_index.items()},
                 "parts": {kind: [h.__dict__ for h in hs] for kind, hs in parts.items()},
             }, indent=2, sort_keys=True))
         else:
-            print(render_list(hook_index, host_index, parts), end="")
+            print(render_list(hook_index, host_index, parts, hooks), end="")
         return 0
 
     if args.symbols:
@@ -607,7 +692,12 @@ def main(argv: list[str] | None = None) -> int:
             if line.strip() and not line.lstrip().startswith("#")
         ]
     elif args.mod:
-        symbols = scan_symbols(Path(args.mod))
+        mod_dir = Path(args.mod)
+        if not mod_dir.is_dir():
+            print(f"error: --mod is not a directory: {args.mod}",
+                  file=sys.stderr)
+            return 2
+        symbols, skipped = scan_symbols(mod_dir)
     elif args.jar:
         symbols = scan_jar(Path(args.jar))
 
@@ -623,7 +713,16 @@ def main(argv: list[str] | None = None) -> int:
         print(render(verdicts, args.cover, hook_index), end="")
 
     # Non-zero only when there are gaps, so a porter can gate on it.
-    return 1 if any(v.status == "gap" for v in verdicts) else 0
+    has_gap = any(v.status == "gap" for v in verdicts)
+    if "skipped" in locals() and skipped:
+        # An incomplete scan (unreadable source files) is not a clean result:
+        # distinguish it from a complete scan that simply found no gaps.
+        print(f"\nwarning: {len(skipped)} file(s) could not be read and were "
+              f"skipped:", file=sys.stderr)
+        for path in skipped:
+            print(f"  {path}", file=sys.stderr)
+        return 2
+    return 1 if has_gap else 0
 
 
 if __name__ == "__main__":

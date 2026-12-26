@@ -1,4 +1,6 @@
 """The mod port readiness tool: parse the hook/host/Parts catalogs and match."""
+import contextlib
+import io
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +13,7 @@ from tools.mod_port_readiness import (
     catalog_host,
     index_hooks,
     index_host,
+    main,
     part_coverage,
     parse_hooks,
     parse_host_methods,
@@ -85,6 +88,47 @@ class ParseHooks(unittest.TestCase):
         hooks = parse_hooks(source)
         self.assertEqual(hooks[0].counterparts,
                          ["BarEvent", "FabricBarEvent", "PaperBarEvent"])
+
+    def test_array_counterparts_are_expanded(self):
+        source = (
+            "pub trait Hooks {\n"
+            "    #[hook(side = \"server\", contract = \"listen\",\n"
+            "           fabric = [\"ServerTickEvents.START_SERVER_TICK\",\n"
+            "                     \"ServerTickEvents.END_SERVER_TICK\"]\n"
+            "    )]\n"
+            "    fn tick();\n"
+            "}\n"
+        )
+        hooks = parse_hooks(source)
+        self.assertEqual(hooks[0].counterparts,
+                         ["ServerTickEvents.START_SERVER_TICK",
+                          "ServerTickEvents.END_SERVER_TICK"])
+
+    def test_comma_separated_counterparts_are_split(self):
+        source = _hook("chat", side="both", contract="cancel",
+                       neoforge="ClientChatReceivedEvent, ClientChatReceivedEvent.Player, "
+                               "ClientChatReceivedEvent.System")
+        hooks = parse_hooks(source)
+        self.assertEqual(hooks[0].counterparts,
+                         ["ClientChatReceivedEvent", "ClientChatReceivedEvent.Player",
+                          "ClientChatReceivedEvent.System"])
+
+    def test_bare_none_is_not_a_match_key(self):
+        source = _hook("http", side="client", contract="listen", neoforge="none")
+        hooks = parse_hooks(source)
+        self.assertEqual(hooks[0].counterparts, [])
+
+    def test_trailing_paren_is_stripped_from_a_name(self):
+        source = _hook("clone", side="server", contract="listen",
+                       neoforge="PlayerEvent.Clone (not cancellable)")
+        hooks = parse_hooks(source)
+        self.assertEqual(hooks[0].counterparts, ["PlayerEvent.Clone"])
+
+    def test_commas_inside_a_paren_are_not_split(self):
+        source = _hook("tilt", side="both", contract="listen",
+                       paper="EntityChangeBlockEvent (for a player A, for a mob B, first)")
+        hooks = parse_hooks(source)
+        self.assertEqual(hooks[0].counterparts, ["EntityChangeBlockEvent"])
 
     def test_scope_records_the_part_kind(self):
         source = _hook("b", side="server", contract="cancel",
@@ -217,10 +261,29 @@ class ScanSymbols(unittest.TestCase):
             (root / "a.java").write_text(
                 "class A { AnimalTameEvent e; ItemStack s; }", encoding="utf-8")
             (root / "b.rs").write_text("fn f(x: LivingEntity) {}", encoding="utf-8")
-            symbols = scan_symbols(root)
+            symbols, skipped = scan_symbols(root)
         self.assertIn("AnimalTameEvent", symbols)
         self.assertIn("ItemStack", symbols)
         self.assertIn("LivingEntity", symbols)
+        self.assertEqual(skipped, [])
+
+    def test_reports_unreadable_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.java").write_text(
+                "class A { AnimalTameEvent e; }", encoding="utf-8")
+            # A file with no read permission raises on read_text; the scanner
+            # must report it rather than silently dropping it.
+            bad = root / "b.java"
+            bad.write_text("class B { LivingEntity e; }", encoding="utf-8")
+            bad.chmod(0o000)
+            try:
+                symbols, skipped = scan_symbols(root)
+            finally:
+                bad.chmod(0o644)  # restore so the temp dir can be cleaned up
+        self.assertIn("AnimalTameEvent", symbols)
+        self.assertTrue(skipped, "expected the unreadable entry to be reported")
+        self.assertTrue(any(p.endswith("b.java") for p in skipped))
 
 
 class ScanJar(unittest.TestCase):
@@ -294,6 +357,31 @@ class SuggestForGap(unittest.TestCase):
     def test_empty_symbol_returns_nothing(self):
         hi = index_hooks(catalog_hooks())
         self.assertEqual(suggest_for_gap("!!", hi), [])
+
+
+class MainBehavior(unittest.TestCase):
+    def _run(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_mod_rejects_a_missing_directory(self):
+        code, _out, err = self._run(["--mod", "/definitely/not/a/mod/dir"])
+        self.assertEqual(code, 2)
+        self.assertIn("not a directory", err)
+
+    def test_mod_valid_dir_with_no_refs_is_clean(self):
+        with TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.txt").write_text("no symbols here", encoding="utf-8")
+            code, out, _err = self._run(["--mod", tmp])
+        self.assertEqual(code, 0)
+        self.assertIn("0 gap", out)
+
+    def test_list_shows_horizon_only_hooks(self):
+        code, out, _err = self._run(["--list"])
+        self.assertEqual(code, 0)
+        self.assertIn("Horizon-only hooks", out)
 
 
 class RealCatalog(unittest.TestCase):
