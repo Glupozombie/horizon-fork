@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from tools.ci.ignored_tests import Row
 from tools.parity_health import (aggregate, inventory_harnesses, main,
-                            normalize_marks, render)
+                            normalize_aggregate, normalize_marks, render)
 
 
 def _row(package, test, reference, mark=None, file="ignored-tests/x.txt",
@@ -75,6 +75,28 @@ class NormalizeMarks(unittest.TestCase):
         # The exact failure mode: sort_keys over mixed None/str keys.
         out = _json.dumps({"by_mark": normalize_marks({"daily": 3, None: 2})},
                           sort_keys=True)
+        self.assertIn("known_failure", out)
+
+
+class NormalizeAggregate(unittest.TestCase):
+    def test_mixed_marks_in_topics_are_stringified(self):
+        # A topic mixing a str mark (`daily`) and an unmarked row (None) must
+        # be dumpable with sort_keys=True; None keys raise TypeError.
+        agg = aggregate([
+            _row("horizon-client", "a", "lib", "daily",
+                 "ignored-tests/mixed.txt"),
+            _row("horizon-client", "b", "lib", None,
+                 "ignored-tests/mixed.txt"),
+        ])
+        # The raw aggregate keeps the unmarked row under the None key.
+        self.assertEqual(agg["topics"][0]["by_mark"].get(None), 1)
+        normalized = normalize_aggregate(agg)
+        topic = normalized["topics"][0]
+        self.assertEqual(topic["by_mark"]["daily"], 1)
+        self.assertEqual(topic["by_mark"]["known_failure"], 1)
+        # The whole aggregate dumps without error.
+        import json as _json
+        out = _json.dumps(normalized, sort_keys=True)
         self.assertIn("known_failure", out)
 
 

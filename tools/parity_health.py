@@ -183,6 +183,22 @@ def normalize_marks(by_mark: dict) -> dict[str, int]:
             for mark, count in by_mark.items()}
 
 
+def normalize_aggregate(agg: dict) -> dict:
+    """Return `agg` with every mark map normalized for JSON.
+
+    Both the top-level `by_mark` and each topic's `by_mark` can mix `str`
+    marks with `None` (an unmarked known failure); dumping either with
+    `sort_keys=True` raises `TypeError` on the mixed keys. Normalizing the
+    whole aggregate keeps `--json` from crashing on any policy mix.
+    """
+    return {**agg,
+            "by_mark": normalize_marks(agg["by_mark"]),
+            "topics": [
+                {**entry, "by_mark": normalize_marks(entry["by_mark"])}
+                for entry in agg["topics"]
+            ]}
+
+
 def main(argv: list[str] | None = None, tools_dir: Path = TOOLS) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true",
@@ -198,16 +214,15 @@ def main(argv: list[str] | None = None, tools_dir: Path = TOOLS) -> int:
     agg = aggregate(rows)
 
     if args.json:
-        # by_mark mixes str marks with None (an unmarked known failure); JSON
-        # keys must be strings, so normalize None before dumping (sort_keys
-        # also cannot order a mixed None/str key set).
-        by_mark = normalize_marks(agg["by_mark"])
+        # Every mark map (top-level and per topic) can mix str marks with
+        # None; JSON keys must be strings, so normalize the whole aggregate
+        # before dumping (sort_keys cannot order a mixed None/str key set).
         print(json.dumps({
             "harnesses": {
                 "parity_count": inventory["parity_count"],
                 "corpus_count": inventory["corpus_count"],
             },
-            "ignored": {**agg, "by_mark": by_mark},
+            "ignored": normalize_aggregate(agg),
         }, indent=2, sort_keys=True))
     else:
         print(render(inventory, agg, args.top, args.packages), end="")
