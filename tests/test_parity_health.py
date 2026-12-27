@@ -105,6 +105,27 @@ class Render(unittest.TestCase):
         self.assertIn("port_ledger.py", text)
         self.assertIn("daily-horizon-client-issue-4451", text)
 
+    def test_a_daily_heavy_topic_is_inventory_not_backlog(self):
+        # A topic with many passing daily rows and zero known failures must be
+        # described as well-tested inventory, never as outstanding work.
+        inv = {"parity_count": 10, "corpus_count": 0}
+        agg = {
+            "total_rows": 300, "total_files": 1,
+            "by_mark": {"daily": 300},
+            "by_package": {"horizon-client": 300},
+            "topics": [
+                {"topic": "well-tested-area", "rows": 300,
+                 "by_mark": {"daily": 300}},
+            ],
+        }
+        text = render(inv, agg, top=10, packages=10)
+        self.assertIn("well-tested-area", text)
+        self.assertIn("daily 300", text)
+        # It is framed as inventory with the must-pass note, not as a gap.
+        self.assertIn("Test inventory by topic", text)
+        self.assertIn("must-pass, not backlog", text)
+        self.assertNotIn("gap", text.lower())
+
 
 class Main(unittest.TestCase):
     def _run(self, argv):
