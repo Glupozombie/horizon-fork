@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
-"""Parity health: one fast, honest view of the vanilla-parity state.
+"""Parity test inventory: a fast, honest view of the vanilla-parity test state.
 
 The project's goal is byte-for-byte parity with vanilla Minecraft in Rust, and
 the work is tracked in two places: the parity harnesses that prove a feature
-matches, and the ignored-test policy rows that list the tests which do not yet
-run (or are too slow / need special environments). The latter is large and
-flat: one file per topic, thousands of rows. There is no aggregate view of
-"how much is done, what is being skipped and why, and where the biggest
-clusters of unfinished work are".
+matches, and the ignored-test policy rows that list the tests which do not run
+in the normal verify job (too slow for a PR, or needing a special environment).
+The policy is large and flat: one file per topic, thousands of rows. This tool
+gives an aggregate view of what that policy contains, and no Rust build — no
+oracle, no JaCoCo, no JDK.
 
-This tool reads both with no Rust build — no oracle, no JaCoCo, no JDK — and
-prints a single dashboard:
+The dashboard is deliberately a **test inventory**, not a list of unfinished
+work. The dominant mark is `daily`: rows moved out of verify because the test
+is too slow to run on every pull request, but which **must pass** when they do
+run (some need game data). A topic with many `daily` rows is therefore
+*well-tested*, not backlogged. So this tool reports:
 
 - **Harness inventory**: how many parity harnesses (`tools/test_*_parity.py`)
   and corpus scripts (`tools/*_corpus.py`) exist, and the topics they cover.
 - **Ignored-row composition**: the total ignored-test rows, broken down by
   mark (`daily`, `manual`, `needs`, `harness`, `gpu`, `flaky`, `needs-plain`)
-  and by package, so you see what is being skipped and why.
-- **Hotspots**: the topic files with the most ignored rows — the biggest
-  clusters of unfinished work, and where to start next.
+  and by package — how much is skipped and why.
+- **Test inventory by topic**: the topic files ranked by how many policy rows
+  they carry, each with its mark split, so you can see the `daily` coverage
+  clearly and tell it apart from rows that are genuinely not run.
+
+It is intentionally *not* a gap tracker. The outstanding parity work — what
+features are still missing, method by method — is the `tools/port_ledger.py`
+coverage/gaps/report/todo surfaces, which this tool does not replace.
 
 Row parsing is reused from `tools/ci/ignored_tests.py` (`listed_entries`), the
 same reader the guard `tools/ci/check_ignored_test_rows.py` uses, so the
@@ -27,7 +35,7 @@ aggregate is always consistent with the policy — no drift to a second parser.
 Usage:
     python tools/parity_health.py                 # full dashboard
     python tools/parity_health.py --json          # machine-readable
-    python tools/parity_health.py --top 20        # show more hotspots
+    python tools/parity_health.py --top 20        # show more topics
     python tools/parity_health.py --packages 5    # show more packages
 
 Exit status is 0 on a successful report. A malformed or duplicate policy row
@@ -101,21 +109,30 @@ def aggregate(rows) -> dict:
         by_file[row.file] += 1
     # Topic = the file's stem (`ignored-tests/<topic>.txt` -> `<topic>`).
     by_topic: dict[str, int] = defaultdict(int)
+    topic_marks: dict[str, Counter] = defaultdict(Counter)
     for row in rows:
-        by_topic[Path(row.file).stem] += 1
-    hotspots = sorted(by_topic.items(), key=lambda pair: (-pair[1], pair[0]))
+        topic = Path(row.file).stem
+        by_topic[topic] += 1
+        topic_marks[topic][row.mark] += 1
+    # Topic inventory: most policy rows first, so the daily-heavy files
+    # (well-tested) surface at the top rather than being read as backlog.
+    topics = sorted(by_topic.items(), key=lambda pair: (-pair[1], pair[0]))
     return {
         "total_rows": len(rows),
         "total_files": len(by_file),
         "by_mark": dict(by_mark),
         "by_package": dict(by_package),
-        "hotspots": hotspots,
+        "topics": [
+            {"topic": topic, "rows": count,
+             "by_mark": dict(topic_marks[topic])}
+            for topic, count in topics
+        ],
     }
 
 
 def render(inventory: dict, agg: dict, top: int, packages: int) -> str:
     lines: list[str] = []
-    lines.append("Parity health summary")
+    lines.append("Parity test inventory")
     lines.append("")
 
     lines.append(
@@ -141,9 +158,18 @@ def render(inventory: dict, agg: dict, top: int, packages: int) -> str:
         lines.append(f"  {count:>5}  {package}")
     lines.append("")
 
-    lines.append(f"Hotspots (most ignored rows, top {top}):")
-    for topic, count in agg["hotspots"][:top]:
-        lines.append(f"  {count:>5}  {topic}")
+    lines.append("Test inventory by topic (most policy rows, top "
+                 f"{top}; daily = must-pass, not backlog):")
+    for entry in agg["topics"][:top]:
+        counts = entry["by_mark"]
+        split = ", ".join(
+            f"{mark if mark is not None else 'known_failure'} {n}"
+            for mark, n in sorted(counts.items(),
+                                  key=lambda pair: (-pair[1], str(pair[0]))))
+        lines.append(f"  {entry['rows']:>5}  {entry['topic']}  ({split})")
+    lines.append("")
+    lines.append("Outstanding parity work (not run / known failures) is tracked "
+                 "by tools/port_ledger.py, not here.")
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -162,7 +188,7 @@ def main(argv: list[str] | None = None, tools_dir: Path = TOOLS) -> int:
     parser.add_argument("--json", action="store_true",
                         help="emit machine-readable JSON")
     parser.add_argument("--top", type=int, default=10,
-                        help="how many hotspots to show (default 10)")
+                        help="how many topics to show (default 10)")
     parser.add_argument("--packages", type=int, default=10,
                         help="how many packages to show (default 10)")
     args = parser.parse_args(argv)

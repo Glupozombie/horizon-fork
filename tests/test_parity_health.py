@@ -29,7 +29,7 @@ class Aggregate(unittest.TestCase):
                  "ignored-tests/manual-x.txt"),
         ]
 
-    def test_counts_rows_files_marks_packages_and_hotspots(self):
+    def test_counts_rows_files_marks_packages_and_topics(self):
         agg = aggregate(self._rows())
         self.assertEqual(agg["total_rows"], 4)
         self.assertEqual(agg["total_files"], 3)
@@ -38,8 +38,10 @@ class Aggregate(unittest.TestCase):
         self.assertEqual(agg["by_mark"][None], 1)
         self.assertEqual(agg["by_package"]["horizon-client"], 3)
         self.assertEqual(agg["by_package"]["horizon-world"], 1)
-        # Hotspots are topic (file stem), biggest first.
-        self.assertEqual(agg["hotspots"][0], ("daily-horizon-client", 2))
+        # Topics are topic (file stem), most rows first, with a mark split.
+        self.assertEqual(agg["topics"][0]["topic"], "daily-horizon-client")
+        self.assertEqual(agg["topics"][0]["rows"], 2)
+        self.assertEqual(agg["topics"][0]["by_mark"], {"daily": 2})
 
 
 class Inventory(unittest.TestCase):
@@ -83,16 +85,24 @@ class Render(unittest.TestCase):
             "total_rows": 7918, "total_files": 1283,
             "by_mark": {"daily": 7730, "manual": 119, None: 5},
             "by_package": {"horizon-client": 5915, "horizon-world": 310},
-            "hotspots": [("daily-horizon-client-issue-4451", 2774),
-                         ("daily-horizon-client-lib", 505)],
+            "topics": [
+                {"topic": "daily-horizon-client-issue-4451", "rows": 2774,
+                 "by_mark": {"daily": 2774}},
+                {"topic": "daily-horizon-client-lib", "rows": 505,
+                 "by_mark": {"daily": 505}},
+            ],
         }
         text = render(inv, agg, top=10, packages=10)
-        self.assertIn("Parity health summary", text)
+        self.assertIn("Parity test inventory", text)
         self.assertIn("750 parity", text)
         self.assertIn("7918 rows across 1283 files", text)
         self.assertIn("Ignored rows by mark:", text)
         self.assertIn("Ignored rows by package", text)
-        self.assertIn("Hotspots", text)
+        # The ranking is a test inventory, not "unfinished work".
+        self.assertIn("Test inventory by topic", text)
+        self.assertNotIn("Hotspots", text)
+        self.assertIn("must-pass, not backlog", text)
+        self.assertIn("port_ledger.py", text)
         self.assertIn("daily-horizon-client-issue-4451", text)
 
 
@@ -112,8 +122,8 @@ class Main(unittest.TestCase):
     def test_text_runs_and_exits_zero(self):
         code, out = self._run(["--top", "3", "--packages", "3"])
         self.assertEqual(code, 0)
-        self.assertIn("Parity health summary", out)
-        self.assertIn("Hotspots", out)
+        self.assertIn("Parity test inventory", out)
+        self.assertIn("Test inventory by topic", out)
 
     def test_json_harness_counts_are_literal_from_a_fixture(self):
         # Independent expected values: a temp tools dir with known filenames,
@@ -137,7 +147,7 @@ class Main(unittest.TestCase):
         data = json.loads(out)
         self.assertGreater(data["ignored"]["total_rows"], 0)
         self.assertIn("by_mark", data["ignored"])
-        self.assertIn("hotspots", data["ignored"])
+        self.assertIn("topics", data["ignored"])
 
 
 if __name__ == "__main__":
