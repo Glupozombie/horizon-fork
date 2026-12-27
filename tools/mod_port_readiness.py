@@ -378,11 +378,30 @@ _IMPORT_JAVA = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.M)
 _IMPORT_RUST = re.compile(r"^\s*use\s+([\w:]+)\s*;", re.M)
 
 
+def _class_part(qualified: str) -> str:
+    """Reduce a fully-qualified name to its class part.
+
+    A Java/Kotlin import carries the whole package
+    (`net.neoforged.neoforge.event.entity.LivingEvent.LivingJumpEvent`), but
+    the hook catalog indexes the class part (`LivingEvent.LivingJumpEvent`):
+    package segments are lowercase, and the class path starts at the first
+    segment that begins with an uppercase letter. Cutting there yields exactly
+    the name the catalog uses, so an imported bare name resolves to a form the
+    catalog can match.
+    """
+    segments = qualified.split(".")
+    for i, segment in enumerate(segments):
+        if segment[:1].isupper():
+            return ".".join(segments[i:])
+    return qualified
+
+
 def _import_map(text: str, suffix: str) -> dict[str, str]:
-    """Map a bare name to its qualified name, from the file's imports.
+    """Map a bare name to its class-part name, from the file's imports.
 
     Wildcard imports (`import a.b.C.*`) name no single bare type and are left
-    out. The bare name is the last segment of the qualified path.
+    out. The bare name is the last segment of the qualified path; the value is
+    the class part (see `_class_part`), the form the catalog indexes.
     """
     mapping: dict[str, str] = {}
     if suffix in {".java", ".kt"}:
@@ -392,13 +411,13 @@ def _import_map(text: str, suffix: str) -> dict[str, str]:
                 continue
             segments = qualified.split(".")
             if len(segments) >= 2:
-                mapping[segments[-1]] = qualified
+                mapping[segments[-1]] = _class_part(qualified)
     elif suffix == ".rs":
         for match in _IMPORT_RUST.finditer(text):
             qualified = match.group(1).replace("::", ".")
             segments = qualified.split(".")
             if len(segments) >= 2:
-                mapping[segments[-1]] = qualified
+                mapping[segments[-1]] = _class_part(qualified)
     return mapping
 
 

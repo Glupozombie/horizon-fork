@@ -335,18 +335,24 @@ class StripProse(unittest.TestCase):
         self.assertNotIn("LivingDropsEvent", symbols)
 
 
-    def test_bare_imported_name_resolves_to_qualified(self):
+    def test_bare_imported_name_resolves_to_class_part(self):
+        # A real Java import carries the whole package; the catalog indexes the
+        # class part (`LivingEvent.LivingJumpEvent`), so the bare name must
+        # resolve to that, not to the full package path.
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Mod.java").write_text(
-                "import LivingEvent.LivingJumpEvent;\n"
+                "import net.neoforged.neoforge.event.entity."
+                "LivingEvent.LivingJumpEvent;\n"
                 "class Mod { void onEvent(LivingJumpEvent e) {} }\n",
                 encoding="utf-8")
             symbols, _ = scan_symbols(root)
-        # The bare `LivingJumpEvent` resolves to the qualified form the catalog
-        # indexes; it is not kept as a separate missing-event candidate.
         self.assertIn("LivingEvent.LivingJumpEvent", symbols)
+        # The full package path is not a catalog key; the bare name is gone.
         self.assertNotIn("LivingJumpEvent", symbols)
+        self.assertNotIn(
+            "net.neoforged.neoforge.event.entity.LivingEvent.LivingJumpEvent",
+            symbols)
 
 
 class ScanJar(unittest.TestCase):
