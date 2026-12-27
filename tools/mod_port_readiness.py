@@ -370,6 +370,38 @@ _SKIP = {
 }
 
 
+# A Java/Kotlin `import a.b.C;` or a Rust `use a::b::C;` lets code refer to `C`
+# bare, while the hook catalog may index the qualified form. Resolving the
+# import turns the bare reference into the qualified one so it is not
+# misclassified as a separate missing event.
+_IMPORT_JAVA = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.M)
+_IMPORT_RUST = re.compile(r"^\s*use\s+([\w:]+)\s*;", re.M)
+
+
+def _import_map(text: str, suffix: str) -> dict[str, str]:
+    """Map a bare name to its qualified name, from the file's imports.
+
+    Wildcard imports (`import a.b.C.*`) name no single bare type and are left
+    out. The bare name is the last segment of the qualified path.
+    """
+    mapping: dict[str, str] = {}
+    if suffix in {".java", ".kt"}:
+        for match in _IMPORT_JAVA.finditer(text):
+            qualified = match.group(1)
+            if qualified.endswith(".*"):
+                continue
+            segments = qualified.split(".")
+            if len(segments) >= 2:
+                mapping[segments[-1]] = qualified
+    elif suffix == ".rs":
+        for match in _IMPORT_RUST.finditer(text):
+            qualified = match.group(1).replace("::", ".")
+            segments = qualified.split(".")
+            if len(segments) >= 2:
+                mapping[segments[-1]] = qualified
+    return mapping
+
+
 def scan_symbols(root: Path) -> tuple[set[str], list[str]]:
     """Collect distinct API-looking symbol references under a mod source tree.
 
@@ -393,11 +425,17 @@ def scan_symbols(root: Path) -> tuple[set[str], list[str]]:
         # Drop comments and string/char literals so prose (a hook name mentioned
         # only in a comment or string) is not treated as a real reference.
         text = _strip_prose(text, path.suffix)
+        imports = _import_map(text, path.suffix)
         for match in _SYMBOL_RE.finditer(text):
             symbol = match.group(1)
             head = symbol.split(".")[0]
             if head in _SKIP or len(symbol) < 3:
                 continue
+            # A bare name imported under a qualified one resolves to the
+            # qualified form, which the catalog may index; checking the bare
+            # name separately would report it as a missing event.
+            if "." not in symbol and symbol in imports:
+                symbol = imports[symbol]
             symbols.add(symbol)
     return symbols, skipped
 
@@ -505,8 +543,10 @@ def scan_jar(path: Path) -> set[str]:
                 short = text.rsplit("/", 1)[-1]
                 if len(short) < 3 or short in _SKIP:
                     continue
-                # Keep only what looks like an API symbol: a class or event.
-                if short[0].isupper() or short.endswith("Event"):
+                # Keep only class and event references: a Java class name
+                # always starts uppercase, so this excludes ordinary method
+                # names that merely end in `Event` (e.g. `handleEvent`).
+                if short[0].isupper():
                     symbols.add(short)
     return symbols
 
@@ -785,9 +825,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.symbols:
+        symbols_path = Path(args.symbols)
+        if not symbols_path.is_file():
+            print(f"error: --symbols is not a file: {args.symbols}",
+                  file=sys.stderr)
+            return 2
         symbols = [
             line.strip()
-            for line in Path(args.symbols).read_text(encoding="utf-8").splitlines()
+            for line in symbols_path.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
     elif args.mod:
@@ -798,7 +843,12 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         symbols, skipped = scan_symbols(mod_dir)
     elif args.jar:
-        symbols = scan_jar(Path(args.jar))
+        jar_path = Path(args.jar)
+        if not jar_path.is_file():
+            print(f"error: --jar is not a file: {args.jar}",
+                  file=sys.stderr)
+            return 2
+        symbols = scan_jar(jar_path)
 
     # --mod and --jar discover symbols heuristically, so only recognized
     # event/hook APIs count as hook needs; --symbols is an explicit list.

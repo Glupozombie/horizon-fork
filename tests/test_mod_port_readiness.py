@@ -335,6 +335,20 @@ class StripProse(unittest.TestCase):
         self.assertNotIn("LivingDropsEvent", symbols)
 
 
+    def test_bare_imported_name_resolves_to_qualified(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Mod.java").write_text(
+                "import LivingEvent.LivingJumpEvent;\n"
+                "class Mod { void onEvent(LivingJumpEvent e) {} }\n",
+                encoding="utf-8")
+            symbols, _ = scan_symbols(root)
+        # The bare `LivingJumpEvent` resolves to the qualified form the catalog
+        # indexes; it is not kept as a separate missing-event candidate.
+        self.assertIn("LivingEvent.LivingJumpEvent", symbols)
+        self.assertNotIn("LivingJumpEvent", symbols)
+
+
 class ScanJar(unittest.TestCase):
     def _jar(self, path, classes):
         """Write a jar of fake .class files whose constant pools hold the
@@ -376,6 +390,22 @@ class ScanJar(unittest.TestCase):
         self.assertIn("OuterClass", symbols)
         # The inner class is not split into a spurious `Bar`.
         self.assertNotIn("Bar", symbols)
+
+    def test_jar_ignores_method_names_ending_in_event(self):
+        with TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "mod.jar"
+            self._jar(jar, {
+                "com/example/Mod.class": [
+                    "net/minecraft/PlayerTickEvent",   # a class
+                    "handleEvent", "onEvent", "doThing",  # method names
+                ],
+            })
+            symbols = scan_jar(jar)
+        # Class names (uppercase start) are kept; lowercase method names that
+        # merely end in `Event` are not treated as events.
+        self.assertIn("PlayerTickEvent", symbols)
+        self.assertNotIn("handleEvent", symbols)
+        self.assertNotIn("onEvent", symbols)
 
     def test_jar_scan_feeds_the_checker(self):
         with TemporaryDirectory() as tmp:
@@ -433,6 +463,16 @@ class MainBehavior(unittest.TestCase):
         code, _out, err = self._run(["--mod", "/definitely/not/a/mod/dir"])
         self.assertEqual(code, 2)
         self.assertIn("not a directory", err)
+
+    def test_symbols_rejects_a_missing_file(self):
+        code, _out, err = self._run(["--symbols", "/definitely/not/a/file.txt"])
+        self.assertEqual(code, 2)
+        self.assertIn("not a file", err)
+
+    def test_jar_rejects_a_missing_file(self):
+        code, _out, err = self._run(["--jar", "/definitely/not/a/file.jar"])
+        self.assertEqual(code, 2)
+        self.assertIn("not a file", err)
 
     def test_mod_valid_dir_with_no_refs_is_clean(self):
         with TemporaryDirectory() as tmp:
